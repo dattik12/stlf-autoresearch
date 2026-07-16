@@ -27,3 +27,10 @@ campaign/ledger.duckdb
 campaign/ledger.duckdb.wal
 campaign/.active_campaign
 campaign/.eval_lock_manifest.json
+# evaluate.py/promote.py round-içi durum — HEAD/round'a bağlı, ledger.duckdb
+# gibi kalıcı hafıza DEĞİL, salt performans önbelleği (bkz. evaluate.py
+# get_baseline_mapes docstring'i). campaign/hypotheses/ ise BİLEREK gitignore
+# edilmiyor — ledger'ın `diff_ref` alanı oraya işaret eder, silinirse geçmiş
+# denemelerin GERÇEK diff metni kaybolur (yalnızca ledger'ın özet metni kalır).
+campaign/_baseline_cache.json
+campaign/_round_gate_pvalues.json

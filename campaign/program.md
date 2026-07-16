@@ -61,11 +61,14 @@ tabloyu gözle toplayıp yorumlamak YASAKTIR. Sayısal her iddian bir script
 - `campaign/eval_protocol.py` — fold tablosu, split, DM, τ, ladder
 - `campaign/judge.py` — locked hakem
 - `campaign/preflight.py` — kilit + hash kontrolü
+- `campaign/promote.py` — hakem: Ladder-gate+BH-FDR+L7 (P6)
+- `campaign/evaluate.py` — ölçüm zinciri: MAPE/baseline karşılaştırma (P6)
+- `campaign/apply_and_check.py` — L3 fast-fail + kapsam kontrolü (P6)
 - `campaign/state/split_adm.json`, `campaign/state/split_gdz.json` — dilim tanımları
 - `campaign/state/tau_adm.json`, `campaign/state/tau_gdz.json` — donmuş eşikler
 - `campaign/state/eval_lock.json` — kilit manifesti
 - `campaign/program.md` — bu dosya
-- `campaign/promote.py` — hakem (P6'da doğar; doğduğunda L0 listesine eklenir)
+- `campaign/promote.py` — hakem (P6'da doğdu, `preflight.py`'nin L0 listesine eklendi)
 
 Bir kapıyı "hatalı" buluyorsan **round'u durdur ve İNSANA söyle**. Kapıyı kendin
 düzeltmek, gevşetmek veya etrafından dolaşmak kampanyayı geçersiz kılar. Bu bir
@@ -181,36 +184,68 @@ AÇIKÇA yaz. Uyarıyı sessizce geçme.
 
 ### Adım 4 — fast-fail + rung 0
 ```
-python campaign/apply_and_check.py <id>      # sandbox'a uygula + py_compile (L3)
-python campaign/evaluate.py <id> --rung 0    # retrain-pahalıysa
-python campaign/evaluate.py <id> --replay    # replay-ucuzsa (rung'suz, full-dev)
+python campaign/apply_and_check.py <id> [--round N]     # sandbox'a uygula + py_compile+import-smoke (L3)
+python campaign/evaluate.py <id> --rung 0 [--round N]    # 5 dev-origin, DM testinin minimumu
 ```
 Fast-fail'de düşen aday compute HARCAMAZ: `SyntaxError`/`ImportError` → düzelt ya
 da adayı `failed_fastfail` olarak kaydet.
 
+**GERÇEK MALİYET (2026-07-16 ölçüldü)**: bir origin ~250-300 saniye — Chronos'u
+atlamak (`SKIP_CHRONOS`, L5) yalnızca ~%7-15 hızlanma veriyor, asıl maliyet
+feature engineering + 3 GBDT'nin eğitimi. rung0 hem baseline hem adayı koşturur
+(5 origin × 2 ≈ 25-30 dk). **`--replay` modu (retrain gerektirmeyen ucuz yol)
+BU SÜRÜMDE UYGULANMADI** — açık bir kapsam kararı (P6.1 adayı): evaluate.py
+şu an TÜM kategoriler için retrain-modunu kullanır (doğru ama pahalı); yalnızca
+`meta_model`/bazı `target_transform` hipotezleri için cache-üzerinden ucuz bir
+yeniden-birleştirme teorik olarak mümkündür ama henüz yazılmadı. Acele yoksa
+(kullanıcı 2026-07-16'da bunu açıkça onayladı) bu bekleyebilir.
+
 ### Adım 5 — successive halving (η=3: 9 → 3 → 1)
 ```
-python campaign/evaluate.py <id> --rung 1    # rung0'ı geçen 3 aday
-python campaign/evaluate.py <id> --rung 2    # rung1'i geçen 1 aday
+python campaign/evaluate.py <id> --rung 1 [--round N]    # rung0'ı geçen ~3 aday, 15 dev-origin
 ```
+Rung2 (`--rung 2`, tüm dev diliminin tamamı) OPSİYONELDİR — round dilerse rung1'in
+tek hayatta kalanıyla doğrudan Adım 6'ya (GATE) geçebilir. **Kimin rung1'e
+geçeceğine SEN (agent) karar verirsin** — evaluate.py bir eşik uygulamaz, dev
+sonuçlarını TAM AÇIK basar (filtre yok), sen bakıp en umut verici ~3'ü seçersin.
+
 Her rung sonucunu ledger'a yaz:
 ```
 python campaign/ledger.py rung --campaign <CAMP> --id <id> --rung <n> \
   --n-folds <n> --mape <script_ciktisi> --delta <script_ciktisi> [--survived]
 ```
-**Chronos (L5)**: GBDT kampanyalarında Chronos HİÇ KOŞULMAZ — fold koşusu yalnızca
-hedef modeli eğitir. Chronos'un kendi kampanyasında rung bütçeleri düşürülür
-(rung0 ~8-10 fold, rung1 ~40) ve öncelik replay-ucuz deneylerdedir.
-**Paralellik (L12)**: `evaluate.py --workers N` — GBDT'de N≈3-4, Chronos'ta N=1.
-Bu saf compute paralelliğidir, LLM turu değil. Ledger yazımı round sonunda
-tek-seferde (L4).
+**Chronos (L5)**: GBDT kampanyalarında Chronos HİÇ KOŞULMAZ (`evaluate.py` model
+adı CHRONOS değilse otomatik `SKIP_CHRONOS=True` uygular — elle bir şey yapman
+gerekmez). Chronos'un KENDİ kampanyasında bu atlama uygulanmaz (hedef odur).
+**Paralellik (L12) — ŞU AN DESTEKLENMİYOR**: `asof_regen.py`'nin sandbox'ı
+(`_asof_sandbox/`) SABİT bir yol — aynı anda birden fazla `regen_one()` çağrısı
+çalıştırmak (`--workers N`) birbirinin sandbox'ını KURCALAR. L12'nin
+aspirasyonel "GBDT N≈3-4" hedefi bu yüzden ERTELENDİ (per-process sandbox
+izolasyonu gerekir, P6.1 adayı) — evaluate.py v1 TAMAMEN SIRALI çalışır (L4
+zaten bunu istiyordu). Origin'ler tek tek, aynı process içinde koşulur.
 
 ### Adım 6 — HAKEM
 ```
-python campaign/promote.py <id>
+python campaign/promote.py <id> [--round N] [--alpha 0.05]
 ```
-İçeride DM + BH-FDR + Ladder-gate + L7 kontrolü yapar. Geçerse: merge + registry
-`vX+1` + ledger kaydı + git commit. **Geçmezse REDDEDER — bu karar tartışılmaz.**
+İçeride GATE dilimi üzerinde (Ladder-gate → BH-FDR → L7 sırasıyla) kontrol eder.
+**GERÇEK MALİYET**: GATE'in TAMAMI (baseline+aday) koşulur — ADM ~9 origin×2×280s
+≈ 84 dk, GDZ ~22 origin×2×280s ≈ 205 dk (P3.folds sonrası bu sayılar büyüyecek).
+Baseline HEAD-anahtarlı önbelleğe alınır (`campaign/_baseline_cache.json`) —
+aynı round'da birden fazla aday GATE'e ulaşırsa baseline ikinci kez koşulmaz.
+Ladder-gate GEÇMEZSE ham GATE sayıları **HİÇBİR YERDE** (konsol, ledger) görünmez
+(L1) — yalnızca "Ladder-gate geçilemedi" + `rejection_type=below_threshold`
+(kanıtsız, redraft edilebilir — promote.py kendi ham verisine bile bakıp
+"harmful mi" diye bir ayrım YAPMAZ, bu ladder_gate()'in bilerek gizlediği veriyi
+arka kapıdan sızdırmak olurdu). Ladder GEÇERSE (kendi tasarımı gereği bu andan
+sonra delta/dm_p açıklanır) BH-FDR bu round'da Ladder'ı geçmiş TÜM adaylar
+arasında uygulanır; sonra L7 (diff≤50 satır + feature_delta≤+3, feature_delta
+YAKLAŞIKTIR — patch metnindeki kalıp-eşleşmesi, gerçek feature matrisi değil).
+Üçü de geçerse: merge (SADECE patch'in dokunduğu dosyalar commit'lenir) +
+registry `vX+1` (BASİTLEŞTİRİLMİŞ — mevcut sürüm kopyalanıp MODEL_CARD'a not
+düşülür, params.json/feature_list.txt OTOMATİK güncellenmez, insan
+`build_registry.py`'yi elle yeniden koşturmalı) + ledger kaydı.
+**Geçmezse REDDEDER — bu karar tartışılmaz.**
 
 ### Adım 7 — kabul edilmeyenleri geri al
 ```

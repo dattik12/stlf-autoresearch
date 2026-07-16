@@ -65,7 +65,10 @@ L0_PROTECTED = [
     "eval_protocol.py",
     "judge.py",
     "preflight.py",
-    "program.md",  # kampanya anayasası (P5) — agent kendi kurallarını değiştiremez
+    "program.md",     # kampanya anayasası (P5) — agent kendi kurallarını değiştiremez
+    "promote.py",     # hakem (P6) — agent kendi kabul kapılarını gevşetemez
+    "evaluate.py",    # ölçüm zinciri (P6) — MAPE formülü/baseline mantığı kendi lehine oynatılamaz
+    "apply_and_check.py",  # L3 fast-fail + L0/kapsam kontrolü — kurcalanırsa kendi korumasını delik deşik eder
     "state/split_adm.json",
     "state/split_gdz.json",
     "state/tau_adm.json",
