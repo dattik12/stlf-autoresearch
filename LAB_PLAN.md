@@ -113,8 +113,8 @@
 | P5 | Ledger + program.md | TAMAM | 2026-07-16 — bkz. §H; dedup selftest GEÇTİ (6/6); rapidfuzz YOK → stdlib token-örtüşmesi |
 | P6.0 | Sıralama/eşzamanlılık politikası + `preflight.py` lock | TAMAM | `campaign/.active_campaign` kilidi — bkz. §H 2026-07-16 |
 | P6.0.1 | L0 hash kapsamı düzeltmesi | TAMAM | 2026-07-16 — split/tau/program.md fiilen korumasızdı; 9 dosya korunuyor, bkz. §H |
-| P6 | Kampanya koşucusu + kuru-koşu | BEKLİYOR | successive halving η=3; L3/L4/L5 |
-| P6.c1 | İlk gerçek kampanya: GDZ-XGB veya GDZ-LGBM | BEKLİYOR | hiç HPO görmedi — en yüksek kazanç |
+| P6 | Kampanya koşucusu + kuru-koşu | TAMAM | 2026-07-16 — bkz. §H; gerçek regen_one() testi + dummy kuru-koşu ikisi de GEÇTİ; `--replay`/`--workers` (L12) P6.1'e ertelendi |
+| P6.c1 | İlk gerçek kampanya: GDZ-XGB veya GDZ-LGBM | BEKLİYOR | hiç HPO görmedi — en yüksek kazanç; GATE maliyeti GDZ'de ~205dk/promote çağrısı, plana göre |
 | P7 | Terfi yolu + rolling holdout düzeni | BEKLİYOR | K0 canlı governance'a bağlanır |
 | P8 | Dışarıdan izleme/tracking (kampanya gözlemlenebilirliği) | BEKLİYOR | kullanıcı talebi 2026-07-16; ledger read-only rapor + round/karar akışının insan tarafından takibi — §P8 |
 
@@ -330,6 +330,88 @@ Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi ede
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P6 tamamlandı — kampanya koşucusu: SKIP_CHRONOS + apply_and_check
+  + evaluate + promote; gerçek regen testi + dummy kuru-koşu ikisi de GEÇTİ)** ·
+  Kullanıcı "cross_model_notes fikrini bırak, gereksiz büyütme" dedi (P5.1
+  sonrası bir sohbet turunda) — P6'ya o netlikle girildi.
+  **SKIP_CHRONOS**: `regen_one()` gerçekten zamanlandı (ADM 282.4s, tüm 4 model
+  dahil) — Chronos'u atlamanın (`config_live.SKIP_CHRONOS`, mevcut "Chronos
+  çöktü" fallback yoluna kasıtlı düşüş) hızlanması yalnızca **1.07-1.15x**
+  çıktı (GDZ 326.1s→305.2s, ADM 282.4s→245.8s) — beklenenin ÇOK altında;
+  Chronos sanılan dominant maliyet DEĞİLMİŞ, asıl maliyet feature engineering
+  (`03_build_features.py`'nin kendi uyardığı "highly fragmented DataFrame") +
+  3 GBDT'nin eğitimi. Yine de SKIP_CHRONOS tutuldu (L5 açıkça şart koşuyor,
+  bedava, doğru davranış) — ama rung bütçeleri bu GERÇEK ~250-300s/origin
+  sayısıyla kuruldu, LAB_PLAN'ın aspirasyonel "9-10 fold" sayısıyla DEĞİL.
+  **apply_and_check.py**: git-tabanlı sandbox (çalışma ağacının kendisi) +
+  py_compile+import-smoke (L3). Testte 2 tasarım hatası bulundu: (1) ilk "temiz
+  ağaç" kontrolü genel `git status` kullanıyordu — gerçek kullanımda HER ZAMAN
+  kirli görünürdü (campaign/hypotheses/ her round yeni dosya biriktirir,
+  campaign/state/DIAGNOSIS_*.md round adım 1'de yeniden yazılır) → kapsam
+  tenant koduna (`adm live/`, `gdz talep/`) daraltıldı; (2) hipotez YALNIZCA
+  bu iki dizine dokunabilir kuralı eklendi (L0-dışı campaign/ dosyaları — ör.
+  ledger.py — da artık reddediliyor). 7 senaryo test edildi.
+  **evaluate.py**: rung bazlı gerçek fold değerlendirmesi — adayı (uygulanmış
+  haliyle) ve baseline'ı (patch GEÇİCİ geri alınıp) `asof_regen.regen_one()`
+  ile GERÇEKTEN koşturur, `OUTPUT_DIR` adaya özel scratch'e yönlendirilir
+  (baseline REGEN cache'ine DOKUNULMAZ), paired DM testi. Baseline HEAD-
+  anahtarlı önbelleğe alınır (`_baseline_cache.json`, gitignored) — bir
+  round'daki N aday baseline'ı N değil 1 kez koşturur. `RUNG_ORIGIN_COUNTS =
+  {0:5, 1:15, 2:tüm dev}`. `--replay` (retrain gerektirmeyen ucuz yol, sadece
+  meta_model/bazı target_transform kategorileri için teorik olarak mümkün) ve
+  `--workers` (L12 paralellik) **UYGULANMADI** — açık kapsam kararı:
+  `asof_regen.py`'nin sandbox'ı (`_asof_sandbox/`) SABİT bir yol, paralel
+  `regen_one()` çağrıları birbirini kurcalar (per-process izolasyon
+  gerektirir, P6.1 adayı). Kullanıcı bunu "acelemiz yok, bekleriz, yeter ki
+  sistematik düzgün olsun" diyerek açıkça onayladı.
+  **promote.py**: GATE dilimi üzerinde Ladder-gate → BH-FDR → L7 sırayla;
+  hepsi geçerse merge+registry vX+1 (BASİTLEŞTİRİLMİŞ — mevcut sürüm
+  kopyalanır+MODEL_CARD'a not düşülür, params.json/feature_list.txt OTOMATİK
+  güncellenmez, P6.1 adayı)+ledger; biri düşerse REDDEDER. `benjamini_hochberg()`
+  İLK KEZ yazıldı (LAB_PLAN "DM+BH-FDR" diyordu ama hiçbir yerde yoktu) —
+  kapsamı Ladder-gate'i GEÇMİŞ adaylar (klasik "tüm m testin p'si" BH-FDR'si
+  uygulanamaz, Ladder kaybedenlerin p'sini zaten açığa çıkarmıyor).
+  **İncelemede (kod yazılıp TEST EDİLMEDEN önce, statik okumada) 4 gerçek hata
+  bulundu**: (1) **L1 sızıntısı** — ilk taslak, Ladder-gate KAYBEDEN bir
+  adayın "harmful mi below_threshold mi" ayrımını kendi ham `gate_result`
+  verisine bakarak yapıyordu; bu `ladder_gate()`'in BİLEREK gizlediği
+  (adaptive-analysis koruması) veriyi arka kapıdan kullanmaktı → düzeltme:
+  Ladder kaybı HER ZAMAN jenerik/kanıtsız `below_threshold`; Ladder GEÇTİKTEN
+  SONRA (BH-FDR/L7/kabul) dm_p'yi ledger'a yazmak İHLAL DEĞİL — `ladder_gate()`
+  kendi tasarımı gereği o an zaten açıklama yapıyor ("geçtiyse... iyileşme
+  miktarı da rapor edilir", eval_protocol.py docstring'i). (2) **kapsam dışı
+  commit riski** — merge adımı `git add "adm live" "gdz talep"` ile TÜM
+  dizinleri stage ediyordu, ilgisiz bir kalıntı sessizce candidate'ın
+  commit'ine karışırdı → sadece patch'in dokunduğu dosyalar stage edilir.
+  (3) **L0 eksik kapsam** — evaluate.py/apply_and_check.py/promote.py'nin
+  KENDİLERİ L0-korumasında değildi (bir agent MAPE formülünü/kabul eşiğini
+  değiştirip kendi lehine sonuç üretebilirdi) → preflight.py'nin L0_PROTECTED
+  listesine eklendi (12 dosya oldu, test edildi: manifest oluşuyor,
+  program.md/promote.py kurcalama exit 1 veriyor). (4) `ledger.decide()`'a
+  geçen `bh_verdict` her zaman None geçiyordu → BH-FDR/L7 red noktalarında
+  doğru değer (fail/pass) geçecek şekilde düzeltildi.
+  **UÇTAN UCA GERÇEK TEST** (ADM/XGB, zararsız no-op marker hipotezi, 5 dev-
+  origin, GERÇEK `regen_one()` çağrılarıyla, ~50dk sürdü): baseline MAPE =
+  aday MAPE = **3.9429** (BİREBİR AYNI — beklenen, marker hiçbir yerde
+  kullanılmıyor), DM p=1.0 (matematiksel olarak doğru: fark=0 → test
+  dejenere). Bu, git revert/reapply sırasının, `OUTPUT_DIR` yönlendirmesinin,
+  `SKIP_CHRONOS`'un ve MAPE çıkarımının uçtan uca DOĞRU çalıştığının somut
+  kanıtı — baseline cache'teki 5 ayrı MAPE'nin ortalaması da raporlanan
+  sayıyla birebir tutarlı çıktı. **DUMMY KURU-KOŞU** (§P6'nın ayrı kabul
+  kriteri — ledger MEKANİĞİNİ, compute'u DEĞİL, doğrular): 9 hipotez
+  kaydedildi (`ledger.py add`, 7 kategori), rung0 (9 kayıt) → rung1 (3 kayıt,
+  η=3 successive halving simülasyonu) geçişleri + 1 karar izi (`h1` kabul,
+  `h2` below_threshold red, `h3` inconclusive red) — ledger'da tam olarak
+  9/12/3 kayıt doğrulandı, `digest` çıktısı Kabul/Ölü/Yeniden-Denenebilir/
+  Bekleyen bölümlerini DOĞRU sınıflandırdı (P5.1 taksonomisiyle uyumlu — hiç
+  "ÖLÜ" yok çünkü hiçbiri kanıtlı öldürme değildi, ikisi de doğru şekilde
+  "YENİDEN DENENEBİLİR"e düştü). Tüm test artefaktları (ledger, kilit,
+  önbellek, manifest) temizlendi. `program.md` gerçek CLI arayüzleri + ölçülmüş
+  maliyetlerle güncellendi (rung0 ~25-30dk; promote.py'nin GATE değerlendirmesi
+  ADM ~84dk / GDZ ~205dk — P3.folds sonrası bu sayılar büyüyecek, bilinçli not
+  düşüldü). Sıradaki iş **P6.c1** (ilk gerçek kampanya, GDZ-XGB/LGBM) ya da
+  **P3.folds** (fold envanterini büyütme) — kullanıcı onayı bekliyor.
 
 - **2026-07-16 (P5.1 — red taksonomisi: "fikir öldü" ≠ "uygulama bozuktu")** ·
   **Kullanıcı tespiti** (P5 teslim edildikten sonra): "denedik olmadı kısmında LLM
