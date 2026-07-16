@@ -116,6 +116,7 @@
 | P6 | Kampanya koşucusu + kuru-koşu | BEKLİYOR | successive halving η=3; L3/L4/L5 |
 | P6.c1 | İlk gerçek kampanya: GDZ-XGB veya GDZ-LGBM | BEKLİYOR | hiç HPO görmedi — en yüksek kazanç |
 | P7 | Terfi yolu + rolling holdout düzeni | BEKLİYOR | K0 canlı governance'a bağlanır |
+| P8 | Dışarıdan izleme/tracking (kampanya gözlemlenebilirliği) | BEKLİYOR | kullanıcı talebi 2026-07-16; ledger read-only rapor + round/karar akışının insan tarafından takibi — §P8 |
 
 ## §P — FAZ SPESİFİKASYONLARI (özet — ayrıntı gerektiren fazlar kendi md'sini doğurur)
 
@@ -306,12 +307,70 @@ ROUND AKIŞI (program.md'de birebir yazılı):
   geçişleri + 1 karar izi) + preflight.py'nin kilit mekanizmasının çalıştığının kanıtı
   (bkz. §H 2026-07-16 — bu son kısım P6 gövdesinden BAĞIMSIZ olarak zaten doğrulandı).
 
+### P8 — Dışarıdan izleme / tracking (HENÜZ TASARLANMADI, iskelet not)
+Kullanıcı talebi (2026-07-16): "sonra dışardan da izlememiz, track etmemiz,
+düzenlememiz gerekecek". Kampanya kendi kendine koşan bir agentic loop olduğu için
+insanın döngüye girmeden durumu görebilmesi gerekir. Ham ihtiyaç listesi (spesifikasyon
+P8 açıldığında yazılacak — şimdi SADECE not):
+- **Kampanya panosu**: aktif kampanya, round no, kabul zinciri, kategori dağılımı,
+  red türü dağılımı (özellikle `implementation_issue` oranı — sistematik uygulama
+  sorununun erken sinyali), hakem bakış sayacı (5 bütçesinden kaç kullanıldı).
+- **Sağlık sinyalleri**: ardışık promote'suz round sayısı, kilit yaşı/heartbeat,
+  L0 manifest durumu, doygunluk göstergesi.
+- **Kaynak**: ledger.duckdb + judge_ledger.json + git log — hepsi READ-ONLY okunur;
+  izleme katmanı kampanyaya ASLA yazmaz (L0/L1 sınırları izleme için de geçerli;
+  pano locked skorlarını GÖSTEREMEZ — L1 insan için de bağlayıcıdır ki nihai
+  rapor anlamını korusun).
+- Biçim açık: CLI raporu (`ledger.py report`) ve/veya statik HTML. Yeni paket
+  gerektirmemeli (L14).
+
 ### P7 — Terfi + rolling holdout
 Kazanan set → insan onayı → canlı repoya manuel port → 14g shadow → canlı (K0 aynen).
 Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi eder,
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P5.1 — red taksonomisi: "fikir öldü" ≠ "uygulama bozuktu")** ·
+  **Kullanıcı tespiti** (P5 teslim edildikten sonra): "denedik olmadı kısmında LLM
+  halüsinasyona düşüp 'bunu yapamadık, çözülemez' diye geçip onu öldürebilir; belki
+  gözden kaçan bir şey vardır, yanlış bir bakış açısıdır — modeli kördüğüme
+  sokmayalım". Analiz bunu DOĞRULADI: P5'in ilk hali red kaydını tek bir serbest-metin
+  `reason` alanına indiriyordu, oysa red İKİ tamamen farklı durumu kapsıyor —
+  (a) değişiklik modele ULAŞTI, katkı yok (fikir gerçekten öldü), (b) değişiklik
+  modele HİÇ ULAŞMADI (NaN/yanlış kolon/sessiz hata → fikir HİÇ test edilmedi).
+  İkisi de aynı "gate'i geçemedi" sonucunu üretiyor; ayırt edilmezse agent (b)'yi
+  "sinyal yok" diye yorumlayıp ledger'a KALICI bir yanlış ölüm-ilanı yazıyor,
+  sonraki oturum digest'te "TEKRAR ÖNERME" görüp iyi bir fikri bir daha hiç
+  denemiyor — ledger'ın kendi amacına (tekrar israfını önlemek) ters düşen,
+  görünmez bir körlük. `re-draft` kotası (%10) bunu KURTARMIYORDU: çalışması için
+  agent'ın ilk seferde "yanlış uygulama" diye DOĞRU teşhis yazmış olması gerekiyor;
+  yanlışlıkla "sinyal yok" yazarsa mekanizma hiç tetiklenmiyor.
+  **Çözüm — ASİMETRİK taksonomi**: `decision='rejected'` artık ZORUNLU olarak bir
+  `--rejection-type` taşır (5 tür): yeniden-denenebilir olanlar
+  (`implementation_issue`, `inconclusive` = GÜVENLİ VARSAYILAN, `below_threshold`)
+  ve ÖLDÜRENLER (`no_signal_verified`, `harmful`). Asimetri kasıtlı: **bir fikri
+  ÖLDÜRMEK `--evidence` (script çıktısı) ZORUNLU kılar; YAŞATMAK bedavadır** —
+  sistem şüphe halinde fikri yaşatma yönünde hata yapar, çünkü yanlışlıkla yaşatılan
+  fikrin maliyeti bir round'luk compute, yanlışlıkla öldürülenin maliyeti kalıcı
+  körlüktür. Kanıtsız ölüm-ilanı `ledger.py` tarafından REDDEDİLİR (exit 1) ve hata
+  mesajı doğru türü ('inconclusive') önerir. `digest` tek bloklu "Reddedilen dallar —
+  TEKRAR ÖNERME" listesi (körlüğün asıl kaynağı) İKİYE ayrıldı: "ÖLÜ dallar
+  (kanıtla)" ve "YENİDEN DENENEBİLİR dallar — fikir ÖLMEDİ"; imza listesi de
+  `ÖLÜ/<tür>` vs `denendi/<tür>` ayrımını basıyor (ham 'rejected' etiketi
+  agent'ı körleştiriyordu). Tür taşımayan ESKİ kayıtlar YAŞIYOR sayılır (güvenli
+  taraf). program.md: §4.1 taksonomi tablosu + "kanıtın yoksa doğru cevap
+  inconclusive" + §5 re-draft artık "YENİDEN DENENEBİLİR dallar"a bakıyor +
+  8. durdurma sinyali (bir round'da adayların yarısından fazlası
+  `implementation_issue` ise → sorun hipotezlerde değil UYGULAMADA, dur ve insana
+  bildir) + kapanış kontrol listesine "hiçbir fikri kanıtsız gömdüm mü?".
+  Test: türsüz red → exit 1; kanıtsız `no_signal_verified` → exit 1; 4 tür de
+  doğru sınıflanıp digest'te doğru bölüme düştü. **Migrasyonda gerçek bug bulundu**:
+  `PRAGMA table_info` kolon ADINI index 1'de döndürüyor, index 0 (cid) okunduğu için
+  `_migrate` "hiç kolon yok" sanıp taze DB'de `ALTER TABLE`'ı patlatıyordu — testte
+  yakalandı, düzeltildi; eski-şemalı DB göçü ayrıca doğrulandı (eski kayıt korundu).
+  Ayrıca §C'ye **P8 (dışarıdan izleme/tracking)** eklendi — kullanıcı talebi, henüz
+  tasarlanmadı, §P8'de ham ihtiyaç listesi var (pano L1 gereği locked skor GÖSTEREMEZ).
 
 - **2026-07-16 (P5 tamamlandı — ledger + program.md; P6.0.1 L0 düzeltmesi)** ·
   P5 öncesi iki BLOKER bulundu ve kullanıcıya sorulup karara bağlandı.

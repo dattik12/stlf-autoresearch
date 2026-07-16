@@ -72,6 +72,45 @@ CATEGORIES = [
 ]
 DECISIONS = ["accepted", "rejected", "failed_fastfail", "aborted"]
 
+# ---------------------------------------------------------------------------
+# RED TAKSONOMİSİ — "fikir öldü" ile "uygulama bozuktu"yu AYIRIR.
+# ---------------------------------------------------------------------------
+# Sorun (2026-07-16, kullanıcı tespiti): tek bir serbest-metin `reason` alanı iki
+# TAMAMEN farklı durumu aynı kayda indiriyordu:
+#   (a) feature doğru bağlandı, model kullandı, kazanç yok  -> fikir gerçekten öldü
+#   (b) feature yanlış bağlandı/NaN döndü, model hiç görmedi -> fikir HİÇ test edilmedi
+# İkisi de "gate'i geçemedi" sonucunu üretir; ayırt edilmezse agent (b)'yi "sinyal
+# yok" diye yorumlayıp ledger'a kalıcı bir YANLIŞ ölüm-ilanı yazar. 10 round sonraki
+# oturum bunu okuyup "zaten denenmiş" der ve İYİ bir fikir bir daha asla denenmez.
+# Bu, ledger'ın kendi amacına (tekrar israfını önlemek) ters düşen bir körlük üretir.
+#
+# Çözüm: red kaydı ZORUNLU olarak bir tür taşır. Tasarım asimetriktir —
+#   * Bir fikri ÖLDÜRMEK (REDRAFTABLE olmayan tür) KANIT ister.
+#   * Bir fikri YAŞATMAK (yeniden denenebilir işaretlemek) bedavadır.
+# Yani sistem şüphe halinde fikri YAŞATMA yönünde hata yapar: yanlışlıkla yaşatılan
+# fikrin maliyeti bir round'luk compute, yanlışlıkla öldürülen fikrin maliyeti ise
+# kalıcı ve GÖRÜNMEZ bir kayıptır (bir daha hiç bakılmaz).
+REJECTION_TYPES = {
+    # tür: (yeniden_denenebilir_mi, kanit_zorunlu_mu, aciklama)
+    "implementation_issue": (True, False,
+        "Feature/değişiklik modele ULAŞMADI (NaN, yanlış kolon, sessiz hata, "
+        "model hiç kullanmadı). Fikir TEST EDİLMEDİ — re-draft ZORUNLU adayı."),
+    "inconclusive": (True, False,
+        "Neden kaybettiği ANLAŞILAMADI. GÜVENLİ VARSAYILAN: emin değilsen bunu seç. "
+        "Fikir ölmedi, sadece bu deneme bilgi vermedi."),
+    "below_threshold": (True, False,
+        "Kazanç vardı ama τ eşiğini geçmedi. Fikir ölmedi — başka bir feature'la "
+        "birleştirilerek veya farklı segmentte yeniden denenebilir."),
+    "no_signal_verified": (False, True,
+        "Değişiklik modele ULAŞTIĞI DOĞRULANDI (SHAP/importance kanıtı var) ama "
+        "kazanç yok. Fikir GERÇEKTEN öldü. KANIT ZORUNLU."),
+    "harmful": (False, True,
+        "Değişiklik istatistiksel olarak ANLAMLI DERECEDE KÖTÜLEŞTİRDİ (DM testi). "
+        "Fikir öldü. KANIT ZORUNLU."),
+}
+# Bir fikri öldüren türler — bunlar `--evidence` olmadan kaydedilemez.
+KILL_TYPES = [t for t, (redraft, _, _) in REJECTION_TYPES.items() if not redraft]
+
 # Benzerlik eşiği: bunun ÜSTÜ "muhtemelen aynı fikir" uyarısı üretir.
 # Değer, aşağıdaki `_selftest_similarity()` senaryolarıyla AMPİRİK olarak seçildi —
 # tahminle değil (bkz. o fonksiyondaki tablo, `python campaign/ledger.py selftest`).
@@ -149,18 +188,35 @@ def init_db() -> None:
         """)
         con.execute("""
             CREATE TABLE IF NOT EXISTS decisions (
-                hyp_pk      BIGINT NOT NULL,
-                decision    VARCHAR NOT NULL,
-                dm_p        DOUBLE,
-                bh_verdict  VARCHAR,
-                gate_passed BOOLEAN,
-                reason      VARCHAR,
-                ts          VARCHAR NOT NULL
+                hyp_pk         BIGINT NOT NULL,
+                decision       VARCHAR NOT NULL,
+                rejection_type VARCHAR,   -- REJECTION_TYPES'tan biri (decision='rejected' ise ZORUNLU)
+                evidence       VARCHAR,   -- KILL_TYPES için ZORUNLU: kanıtın geldiği script çıktısı
+                dm_p           DOUBLE,
+                bh_verdict     VARCHAR,
+                gate_passed    BOOLEAN,
+                reason         VARCHAR,
+                ts             VARCHAR NOT NULL
             )
         """)
+        _migrate(con)
         print(f"[ledger] Şema hazır: {DB_PATH}")
     finally:
         con.close()
+
+
+def _migrate(con) -> None:
+    """Eski şemadan gelen ledger'lara yeni kolonları ekler (P5 sonrası taksonomi).
+    Ledger git'te olmadığı için (bkz. .gitignore) makinede duran eski bir DB
+    şemasız kalabilir — sessizce bozulmasın diye açıkça göç ettirilir."""
+    # PRAGMA table_info sütunları: (cid, name, type, notnull, dflt_value, pk)
+    # → kolon ADI index 1'dedir; index 0 (cid) okumak "hiçbir kolon yok" sanıp
+    #   ALTER TABLE'ı patlatıyordu (taze DB'de yakalandı, 2026-07-16).
+    existing = {r[1] for r in con.execute("PRAGMA table_info('decisions')").fetchall()}
+    for col, typ in (("rejection_type", "VARCHAR"), ("evidence", "VARCHAR")):
+        if col not in existing:
+            con.execute(f"ALTER TABLE decisions ADD COLUMN {col} {typ}")
+            print(f"[ledger] Migrasyon: decisions.{col} eklendi.")
 
 
 # ---------------------------------------------------------------------------
@@ -288,21 +344,56 @@ def record_rung(campaign_id: str, hypothesis_id: str, rung: int, n_folds: int | 
 
 
 def decide(campaign_id: str, hypothesis_id: str, decision: str, dm_p: float | None,
-           bh_verdict: str | None, gate_passed: bool | None, reason: str) -> None:
+           bh_verdict: str | None, gate_passed: bool | None, reason: str,
+           rejection_type: str | None = None, evidence: str | None = None) -> None:
     if decision not in DECISIONS:
         print(f"[ledger] HATA — bilinmeyen karar '{decision}'. Geçerli: {DECISIONS}")
         sys.exit(1)
+
+    # --- red taksonomisi kapısı ------------------------------------------------
+    if decision == "rejected":
+        if rejection_type not in REJECTION_TYPES:
+            print("[ledger] HATA — red kaydı için --rejection-type ZORUNLU.")
+            print("         Bir fikri 'denendi, olmadı' diye gömmek, onu bir daha hiç")
+            print("         denenmez yapar; hangi ANLAMDA olmadığını belirtmek şart.\n")
+            for t, (redraft, ev, desc) in REJECTION_TYPES.items():
+                tag = "yeniden denenebilir" if redraft else "ÖLDÜRÜR — kanıt zorunlu"
+                print(f"  {t:22} [{tag}]\n      {desc}")
+            print("\n         Emin değilsen: 'inconclusive' (güvenli varsayılan).")
+            sys.exit(1)
+
+        redraftable, needs_evidence, _ = REJECTION_TYPES[rejection_type]
+        if needs_evidence and not (evidence and evidence.strip()):
+            print(f"[ledger] HATA — '{rejection_type}' bu fikri ÖLDÜRÜR, bu yüzden "
+                  f"--evidence ZORUNLU.")
+            print("         Kanıt bir SCRIPT ÇIKTISINA dayanmalı (L9) — kendi kanaatin")
+            print("         kanıt değildir. Örnekler:")
+            print("           no_signal_verified -> SHAP/importance çıktısı: feature")
+            print("             modele ULAŞTI ama katkısı ~0 (sayıyı çıktıdan yapıştır).")
+            print("           harmful -> DM testi çıktısı: anlamlı kötüleşme (p, yön).")
+            print("         Kanıtın yoksa DOĞRU tür 'inconclusive' ya da")
+            print("         'implementation_issue'dır — fikri kanıtsız gömme.")
+            sys.exit(1)
+
     con = connect()
     try:
         pk = _lookup_pk(con, campaign_id, hypothesis_id)
         con.execute("""
-            INSERT INTO decisions (hyp_pk, decision, dm_p, bh_verdict, gate_passed,
-                                   reason, ts)
-            VALUES (?,?,?,?,?,?,?)
-        """, [pk, decision, dm_p, bh_verdict, gate_passed, reason, _now()])
+            INSERT INTO decisions (hyp_pk, decision, rejection_type, evidence, dm_p,
+                                   bh_verdict, gate_passed, reason, ts)
+            VALUES (?,?,?,?,?,?,?,?,?)
+        """, [pk, decision, rejection_type, evidence, dm_p, bh_verdict, gate_passed,
+              reason, _now()])
     finally:
         con.close()
-    print(f"[ledger] Karar: {hypothesis_id} -> {decision} (dm_p={dm_p}, bh={bh_verdict})")
+
+    suffix = ""
+    if decision == "rejected":
+        redraftable = REJECTION_TYPES[rejection_type][0]
+        suffix = (f" [{rejection_type}] -> "
+                  + ("YENİDEN DENENEBİLİR" if redraftable else "ÖLÜ (kanıtlı)"))
+    print(f"[ledger] Karar: {hypothesis_id} -> {decision}{suffix} "
+          f"(dm_p={dm_p}, bh={bh_verdict})")
 
 
 def _lookup_pk(con, campaign_id: str, hypothesis_id: str) -> int:
@@ -327,7 +418,8 @@ def digest(tenant: str, model: str, n: int = 20) -> str:
         rows = con.execute("""
             SELECT h.round, h.hypothesis_id, h.category, h.hypothesis_text,
                    h.canonical_signature, h.parent_node_id, h.campaign_id,
-                   d.decision, d.dm_p, d.bh_verdict, d.reason
+                   d.decision, d.dm_p, d.bh_verdict, d.reason,
+                   d.rejection_type, d.evidence
             FROM hypotheses h
             LEFT JOIN decisions d ON d.hyp_pk = h.pk
             WHERE h.tenant = ? AND h.model = ?
@@ -357,6 +449,16 @@ def digest(tenant: str, model: str, n: int = 20) -> str:
     rejected = [r for r in rows if r[7] and r[7] != "accepted"]
     pending = [r for r in rows if not r[7]]
 
+    def _is_dead(r) -> bool:
+        """Yalnızca KANITLI red türleri bir dalı ölü sayar. Tür yoksa (eski kayıt)
+        ya da yeniden-denenebilir türse dal YAŞIYOR kabul edilir — şüphe halinde
+        fikri yaşatma yönünde hata yap (bkz. REJECTION_TYPES tasarım notu)."""
+        rt = r[11]
+        return bool(rt) and rt in REJECTION_TYPES and not REJECTION_TYPES[rt][0]
+
+    dead = [r for r in rejected if _is_dead(r)]
+    revivable = [r for r in rejected if not _is_dead(r)]
+
     out.append("## Kabul edilenler (mevcut en-iyi zincir)")
     if accepted:
         for r in accepted:
@@ -366,10 +468,24 @@ def digest(tenant: str, model: str, n: int = 20) -> str:
         out.append("- (yok)")
 
     out.append("")
-    out.append("## Reddedilen dallar — TEKRAR ÖNERME (L10 keep/discard)")
-    if rejected:
-        for r in rejected:
-            out.append(f"- r{r[0]} `{r[1]}` [{r[2]}] {r[7].upper()} — {r[3]}")
+    out.append("## ÖLÜ dallar — KANITLA reddedildi, TEKRAR ÖNERME")
+    if dead:
+        for r in dead:
+            out.append(f"- r{r[0]} `{r[1]}` [{r[2]}] **{r[11]}** — {r[3]}")
+            out.append(f"    kanıt: {r[12] or '(!)'}")
+            out.append(f"    gerekçe: {r[10] or '(gerekçe yok)'} · dm_p={r[8]} bh={r[9]}")
+    else:
+        out.append("- (yok)")
+
+    out.append("")
+    out.append("## YENİDEN DENENEBİLİR dallar — fikir ÖLMEDİ, deneme bilgi vermedi")
+    out.append("Bunlar 'bu fikir işe yaramaz' DEĞİLDİR: uygulama modele ulaşmadı, "
+               "sonuç anlaşılamadı ya da kazanç eşiğin altında kaldı. Kör nokta "
+               "burada olabilir — re-draft (%10 kotası) için ÖNCE buraya bak.")
+    if revivable:
+        for r in revivable:
+            rt = r[11] or "(tür yok — eski kayıt)"
+            out.append(f"- r{r[0]} `{r[1]}` [{r[2]}] **{rt}** — {r[3]}")
             out.append(f"    gerekçe: {r[10] or '(gerekçe yok)'} · dm_p={r[8]} bh={r[9]}")
     else:
         out.append("- (yok)")
@@ -386,20 +502,27 @@ def digest(tenant: str, model: str, n: int = 20) -> str:
         out.append(f"- {cat}: {denendi} denendi, {kabul or 0} kabul")
 
     out.append("")
-    out.append("## Tekrar-öneri engelleme listesi (canonical_signature)")
-    out.append("Aşağıdaki imzalar bu hedefte ZATEN denendi. Yeni hipotezin imzası "
-               "bunlardan biriyle eşleşiyorsa, ÖNERME — ya da neden bu kez farklı "
-               "olduğunu açıkça yaz (ör. üst düğüm değişti).")
+    out.append("## İmza listesi (canonical_signature) — bu hedefte ZATEN denendi")
+    out.append("`ÖLÜ` imzalar: tekrar önerme. `denendi` imzalar: ölü DEĞİL — yeniden "
+               "denenebilir, ama neden bu kez farklı olacağını açıkça yaz (ör. üst "
+               "düğüm değişti, önceki uygulama hatası giderildi).")
     # Bir imza birden çok kez denenmiş olabilir; HEPSİ listelenir. Yalnızca ilk
     # kaydı göstermek (setdefault) YANILTICIYDI: aynı imzanın reddedilmiş bir
     # denemesi, daha yeni "pending" bir denemenin arkasında gizleniyordu — yani
     # agent'ın görmesi EN kritik olan bilgi ("bu zaten denendi ve REDDEDİLDİ")
     # tam da kaybolan bilgiydi (2026-07-16 smoke çıktısında görüldü).
     seen: dict[str, list[str]] = {}
+    dead_sigs = {r[4] for r in dead}
     for r in rows:
-        seen.setdefault(r[4], []).append(f"{r[1]}:{r[7] or 'pending'}")
+        label = r[7] or "pending"
+        if r[7] == "rejected":
+            # Ham 'rejected' etiketi YETERSİZ: agent'ı "bu denenmiş, geç" körlüğüne
+            # sokan tam da buydu. Ölü mü yoksa yeniden denenebilir mi, imza
+            # satırında da görünmeli.
+            label = f"ÖLÜ/{r[11]}" if _is_dead(r) else f"denendi/{r[11] or 'tür-yok'}"
+        seen.setdefault(r[4], []).append(f"{r[1]}:{label}")
     for sig, entries in seen.items():
-        flag = " <-- REDDEDİLMİŞ" if any(e.endswith(":rejected") for e in entries) else ""
+        flag = " <-- ÖLÜ (kanıtlı)" if sig in dead_sigs else ""
         out.append(f"- `{sig}` ({', '.join(entries)}){flag}")
     out.append("")
     return "\n".join(out)
@@ -486,6 +609,10 @@ def main() -> None:
     p_d.add_argument("--campaign", required=True)
     p_d.add_argument("--id", required=True)
     p_d.add_argument("--decision", required=True, choices=DECISIONS)
+    p_d.add_argument("--rejection-type", default=None, choices=list(REJECTION_TYPES),
+                     help="decision=rejected ise ZORUNLU. Emin degilsen: inconclusive")
+    p_d.add_argument("--evidence", default=None,
+                     help=f"{KILL_TYPES} icin ZORUNLU: fikri olduren kanitin script ciktisi")
     p_d.add_argument("--dm-p", type=float, default=None)
     p_d.add_argument("--bh-verdict", default=None)
     p_d.add_argument("--gate-passed", action="store_true")
@@ -516,7 +643,7 @@ def main() -> None:
                     args.delta, args.survived)
     elif args.cmd == "decide":
         decide(args.campaign, args.id, args.decision, args.dm_p, args.bh_verdict,
-               args.gate_passed, args.reason)
+               args.gate_passed, args.reason, args.rejection_type, args.evidence)
     elif args.cmd == "digest":
         print(digest(args.target[0], args.target[1], args.n))
     elif args.cmd == "dedup-check":

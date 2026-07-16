@@ -216,10 +216,40 @@ python campaign/promote.py <id>
 ```
 git reset --hard            # (L10 keep/discard)
 python campaign/ledger.py decide --campaign <CAMP> --id <id> \
-  --decision rejected --dm-p <script> --bh-verdict <script> --reason "<NEDEN kaybetti>"
+  --decision rejected --rejection-type <tür> --reason "<NEDEN kaybetti>" \
+  --dm-p <script> --bh-verdict <script> [--evidence "<script çıktısı>"]
 ```
 Ledger git'in DIŞINDADIR — reset red kaydını silmez, bu KASITLIDIR.
 `--reason` gerçek bir teşhis olmalı ("kaybetti" değil: *nerede*, *neden*).
+
+#### 4.1 RED TÜRÜ ZORUNLU — bir fikri kanıtsız gömemezsin
+Bir red kaydı iki TAMAMEN farklı şeyi anlatabilir ve bunlar ASLA karıştırılmamalıdır:
+değişiklik **modele ulaştı ama katkı vermedi** (fikir gerçekten öldü) ile
+değişiklik **modele hiç ulaşmadı** (fikir hiç test edilmedi). İkisi de aynı
+"gate'i geçemedi" sonucunu üretir. Ayırt etmezsen, bozuk bir uygulamayı "bu fikir
+işe yaramıyor" diye ledger'a yazarsın; 10 round sonraki oturum (belki sen değil,
+başka bir agent) bunu okur, "zaten denenmiş" der ve **iyi bir fikir bir daha asla
+denenmez**. Bu, ledger'ın kendi amacına ters düşen kalıcı ve GÖRÜNMEZ bir kayıptır.
+
+| Tür | Anlamı | Sonuç |
+|---|---|---|
+| `implementation_issue` | Değişiklik modele ULAŞMADI (NaN, yanlış kolon, sessiz hata) | Yeniden denenebilir — **re-draft adayı** |
+| `inconclusive` | Neden kaybettiği anlaşılamadı | Yeniden denenebilir — **GÜVENLİ VARSAYILAN** |
+| `below_threshold` | Kazanç var ama τ'yu geçmedi | Yeniden denenebilir (birleştir/başka segment) |
+| `no_signal_verified` | Modele ULAŞTIĞI KANITLI, katkı yok | **ÖLÜ** — kanıt zorunlu |
+| `harmful` | Anlamlı derecede KÖTÜLEŞTİRDİ (DM) | **ÖLÜ** — kanıt zorunlu |
+
+**Asimetri kasıtlıdır**: bir fikri ÖLDÜRMEK kanıt ister (`--evidence`, script
+çıktısından — kendi kanaatin kanıt DEĞİLDİR, L9), YAŞATMAK bedavadır. Şüphe
+halinde **fikri yaşat**: yanlışlıkla yaşatılan fikrin maliyeti bir round'luk
+compute, yanlışlıkla öldürülen fikrin maliyeti kalıcı körlüktür.
+
+`no_signal_verified` demeden önce **kanıtı gerçekten üret**: değişikliğin modele
+ulaştığını göster (SHAP/importance'ta feature görünüyor mu? `diagnose.py` ile bak).
+Feature SHAP'ta hiç yoksa ya da hep 0 ise, bu `no_signal_verified` DEĞİL,
+`implementation_issue`'dur. **Kanıtın yoksa doğru cevap `inconclusive`'dur** —
+`ledger.py` kanıtsız ölüm-ilanını zaten REDDEDER (exit 1), ama asıl iş senin
+dürüstlüğünde: kapıyı geçmek için kanıt uydurmak, kampanyayı anlamsız kılar.
 
 ### Adım 8 — round özeti
 `LAB_PLAN.md` §H'ye 1 satır (append-only, en yeni üstte). Kampanya biterken/
@@ -239,9 +269,15 @@ Her round'un 9 adayı şu dağılıma **yaklaşık** uysun:
   DIAGNOSIS'in en yüksek priority segmentine dokunan varyasyonlar.
 - **%20 explore** — henüz denenmemiş kategori/eksen. Kategori dağılımında (digest)
   hiç denenmemiş bir kategori varsa buradan seç.
-- **%10 re-draft** — reddedilmiş ama gerekçesi "yanlış uygulama/yanlış segment"
-  olan (fikir olarak değil, İCRA olarak düşen) bir dalı DÜZELTİLMİŞ haliyle
-  yeniden dene. Gerekçesi "sinyal yok" olan dal re-draft edilmez.
+- **%10 re-draft** — digest'in **"YENİDEN DENENEBİLİR dallar"** bölümünden seç:
+  `implementation_issue` / `inconclusive` / `below_threshold` türüyle reddedilmiş,
+  yani fikir olarak değil İCRA olarak düşmüş bir dalı DÜZELTİLMİŞ haliyle yeniden
+  dene. **"ÖLÜ dallar" bölümündekiler (`no_signal_verified` / `harmful`) re-draft
+  EDİLMEZ** — onlar kanıtla gömüldü.
+  Kör nokta genelde buradadır: bir fikrin gerçekten kötü mü olduğu yoksa yalnızca
+  kötü mü uygulandığı. `implementation_issue` yığılıyorsa, bu senin hipotez
+  kalitende değil, UYGULAMA adımında sistematik bir sorun olduğunun işaretidir —
+  durup ona bak.
 
 `parent_node_id`'yi doğru doldur: exploit adayları mevcut en-iyi düğümü, re-draft
 adayları düzelttikleri düğümü işaret etmeli. Ledger bir AĞAÇTIR, düz liste değil.
@@ -319,6 +355,10 @@ için bilinen bir yaklaşım var mı" sorusunun cevabıdır — sıfırdan icat 
 5. Veri/dosya eksikliği, OneDrive senkron şüphesi, ya da lab dışına yazma riski.
 6. Bir hipotez ancak L0/L1/L8'i ihlal ederek test edilebiliyorsa → o hipotezi ÇÖPE
    AT ve nedenini yaz. Kuralı esnetme seçeneği masada yok.
+7. Bir round'da adayların **yarısından fazlası `implementation_issue`** aldıysa →
+   sorun hipotezlerde değil, uygulama/entegrasyon adımındadır. Daha fazla hipotez
+   üretmeyi BIRAK, insana bildir: yanlış test edilen fikirler sessizce "denendi"
+   damgası yiyor ve kampanya kendi kuyruğunu yiyor.
 
 ---
 
@@ -328,5 +368,8 @@ için bilinen bir yaklaşım var mı" sorusunun cevabıdır — sıfırdan icat 
 - Her adayın **DIAGNOSIS'te sayısal bir dayanağı** var mıydı?
 - Hiçbir sayıyı **kafamdan** üretmedim, hepsini script çıktısından okudum, değil mi?
 - Ledger'a **red gerekçelerini** gerçek teşhis olarak yazdım mı ("kaybetti" değil)?
+- **Hiçbir fikri kanıtsız gömdüm mü?** `no_signal_verified`/`harmful` yazdığım her
+  yerde script çıktısına dayanan gerçek bir kanıt var mı — yoksa `inconclusive`
+  demem mi gerekirdi?
 - `parent_node_id`'ler doğru mu (ağaç yapısı bozulmadı mı)?
 - Kilit durumu doğru mu (kampanya bittiyse `end` çağrıldı mı)?
