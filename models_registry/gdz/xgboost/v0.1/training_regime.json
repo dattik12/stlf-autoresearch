@@ -1,0 +1,14 @@
+{
+  "tenant": "GDZ",
+  "model": "xgboost",
+  "max_train_size": 22000,
+  "recency_weighting_enabled": true,
+  "recency_halflife_days": 60,
+  "early_stopping": "YOK (B5 — sabit 1000/1000/1000 agac, HPO/erken-durdurma gormedi)",
+  "weekend_split": "backtest script'lerinde opsiyonel parametre (varsayilan False); production 04_predict_48h.py bunu kullanmiyor (tek model)",
+  "refit": "yok (early-stopping olmadigi icin 'best-iteration'a refit' kavrami gecerli degil; her origin icin tek seferlik egitim)",
+  "objective": "reg:squarederror (L2)",
+  "warmup_period": 504,
+  "test_size": 48,
+  "_source": "config.py + config_live_gdz.py (dinamik import ile okundu)"
+}

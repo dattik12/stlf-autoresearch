@@ -1,0 +1,16 @@
+{
+  "model": {
+    "objective": "reg:squarederror",
+    "n_estimators": 1000,
+    "max_depth": 6,
+    "learning_rate": 0.03,
+    "subsample": 0.8,
+    "colsample_bytree": 0.7,
+    "reg_alpha": 0.1,
+    "reg_lambda": 1.0,
+    "random_state": 42,
+    "verbosity": 0
+  },
+  "_source": "live/pipeline/04_predict_48h.py:62 (XGB_PARAMS)",
+  "hpo": "YOK (B5) — elle/benzer-karmasiklikta secilmis sabitler, HPO JSON'u yok"
+}

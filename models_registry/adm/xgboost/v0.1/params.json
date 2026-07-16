@@ -1,0 +1,40 @@
+{
+  "weekday_sat_model": {
+    "n_estimators": 320,
+    "learning_rate": 0.07,
+    "max_depth": 6,
+    "subsample": 0.6,
+    "colsample_bytree": 0.5,
+    "min_child_weight": 30,
+    "reg_alpha": 50.0,
+    "reg_lambda": 30.0,
+    "objective": "reg:squarederror",
+    "eval_metric": "mae",
+    "enable_categorical": true,
+    "early_stopping_rounds": 50,
+    "n_jobs": -1,
+    "tree_method": "hist"
+  },
+  "weekend_sun_model": {
+    "n_estimators": 350,
+    "learning_rate": 0.07,
+    "max_depth": 6,
+    "subsample": 0.7,
+    "colsample_bytree": 0.6,
+    "min_child_weight": 10,
+    "reg_alpha": 5.0,
+    "reg_lambda": 5.0,
+    "objective": "reg:squarederror",
+    "eval_metric": "mae",
+    "enable_categorical": true,
+    "early_stopping_rounds": 50,
+    "n_jobs": -1,
+    "tree_method": "hist"
+  },
+  "_source": {
+    "base_fallback": "src/*_manager.py train_model() icindeki sabit default (HPO JSON bulunamazsa kullanilir)",
+    "general_json": "adm live\\best_params_xgb_general_sagemaker_hpo.json",
+    "weekend_json": "adm live\\best_params_xgb_weekend_sagemaker_hpo.json",
+    "merge_deseni": "params = base.copy(); params.update(general_json); weekend = params.copy(); weekend.update(weekend_json)"
+  }
+}

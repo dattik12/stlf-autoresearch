@@ -1,0 +1,30 @@
+# MODEL_CARD — ADM / cat / v0.1
+
+> Otomatik uretildi: `campaign/build_registry.py` (LAB_PLAN.md SS-P1). Elle duzenlenmez —
+> bir sonraki registry surumu (v0.2+) kampanya kazanimlariyla dogar.
+
+## Kimlik
+- Tenant: **ADM**
+- Model ailesi: **cat**
+- Registry versiyonu: **v0.1** (v0.1 = canli koddan statik anlik goruntu, artefakt/agirlik dosyasi yok)
+- Kaynak: `MODEL_AUDIT_VE_OPTIMIZASYON_PLANI_2026-07-13.md (SS-G)`, `LAB_PLAN.md` SS-P1
+
+## Egitim duzeni (ozet — ayrinti icin training_regime.json)
+- MAX_TRAIN_SIZE: 22000
+- Recency half-life (gun): 60 (aktif: True)
+- Early stopping: early_stopping_rounds=50 (params.json'da)
+- Weekend split: False
+- Refit (best-iteration'da tum veriyle): True
+- Objective/loss: MAE
+
+## Bilinen zayifliklar (audit SS-G'den bu modele dusenler)
+- B5: HPO izlenemez SageMaker kalintisi (ADM); GDZ hic HPO gormedi.
+- B7: Egitim duzeni ADM'de nispeten saglam (early-stop + best-iter refit + recency half-life + 22k cap) — CAT'in loss=MAE/eval=MAPE hizalamasi diger GBDT'lere gore daha az riskli, ama HPO gecmisi hala izlenemez.
+- B8: Feature asimetrisi (yukarida XGB ile ayni).
+- B10: 12 Temmuz post-mortem — iki tenant FARKLI kok neden (ADM oglen/PV blogu over-forecast; GDZ gece/aksam under-forecast). Ensemble/bias cozumleri tenant-basina ayri degerlendirilmeli.
+- B12: lag168-blend (ADM) ve sabit saatlik bias-correction (GDZ) walkforward A/B'de KAYBETTI — tekrar denenmesin (ledger-dedup ornegi).
+- B13: master.parquet'teki Milli_Bayram kolonu 2018/2019/2023/2024'te gercek milli bayramlari flaglemiyor (Secim_Gunu'nun kopyasi); canli/forecast satirlarinda hep 0 — feature matrisi bu bug'i tasiyor olabilir.
+- B14: Ramazan/Kurban gun-numarasi egitim (master) ile canli/forecast (_backfill_calendar_columns) arasinda SISTEMATIK FARKLI konvansiyon kullaniyor (train/serve skew) — 2018-2022 gecis saatlerinde dogrulandi.
+
+## Acik sorular
+- CAT'in loss/eval hizalamasi digerlerinden iyi olmasina ragmen neden hala B10'daki tenant-spesifik sapmalardan etkilendigi acik.

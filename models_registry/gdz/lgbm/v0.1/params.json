@@ -1,0 +1,15 @@
+{
+  "model": {
+    "objective": "regression",
+    "n_estimators": 1000,
+    "num_leaves": 63,
+    "learning_rate": 0.03,
+    "feature_fraction": 0.7,
+    "bagging_fraction": 0.8,
+    "bagging_freq": 5,
+    "min_child_samples": 20,
+    "verbosity": -1
+  },
+  "_source": "src/gbdt_backtest.py:58 (LGB_PARAMS)",
+  "hpo": "YOK (B5) — elle/benzer-karmasiklikta secilmis sabitler, HPO JSON'u yok"
+}

@@ -1,0 +1,14 @@
+{
+  "tenant": "ADM",
+  "model": "xgboost",
+  "max_train_size": 22000,
+  "recency_weighting_enabled": true,
+  "recency_halflife_days": 60,
+  "early_stopping": "early_stopping_rounds=50 (params.json'da)",
+  "weekend_split": true,
+  "refit": true,
+  "objective": "reg:squarederror (L2)",
+  "hpo_params_suffix": "_sagemaker_hpo",
+  "fast_mode": false,
+  "_source": "config_live.py (dinamik import ile okundu)"
+}

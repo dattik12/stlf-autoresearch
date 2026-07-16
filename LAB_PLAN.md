@@ -103,9 +103,9 @@
 
 | Faz | İçerik | Durum | Not |
 |---|---|---|---|
-| P0 | Lab kurulumu (bootstrap_lab.py) | HAZIR | laptop 2'de çalıştırılacak |
-| P0.smoke | 2 tenant × 1 gün walkforward smoke | BEKLİYOR | P0 sonrası ilk iş |
-| P1 | v0.1 model registry (8 × MODEL_CARD) | BEKLİYOR | `campaign/build_registry.py` |
+| P0 | Lab kurulumu (bootstrap_lab.py) | TAMAM | laptop 2, 2026-07-16 — bkz. §H |
+| P0.smoke | 2 tenant × 1 gün walkforward smoke | TAMAM | ADM+GDZ ikisi de Basarili:1\|Hata:0, 2026-07-16 — bkz. §H |
+| P1 | v0.1 model registry (8 × MODEL_CARD) | TAMAM | 8/8 üretildi, 2026-07-16 — bkz. §H |
 | P2 | Loglama yükseltmesi + eksik-log audit | BEKLİYOR | training_meta.json sidecar, Chronos quantiles |
 | P3 | Eval protokolü (split/DM/Ladder/Judge) | BEKLİYOR | planın kalbi; L0/L1 burada doğar |
 | P3.folds | Fold envanteri üretimi (gece koşuları) | BEKLİYOR | ~365/tenant hedef; GDZ 88 REGEN cache'te |
@@ -304,6 +304,55 @@ Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi ede
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P1 tamamlandı — v0.1 model registry)** · `campaign/build_registry.py`
+  yazıldı ve çalıştırıldı: 8/8 kombinasyon (ADM/GDZ × xgboost/lgbm/cat/chronos) için
+  `models_registry/<tenant>/<model>/v0.1/{params.json, training_regime.json,
+  feature_list.txt, MODEL_CARD.md}` üretildi. ADM'de params.json base-fallback dict'i
+  (`src/model_manager.py:67`, `lightgbm_manager.py:72`, `catboost_manager.py:88`'den
+  aynen) + gerçek `best_params_*_sagemaker_hpo.json` dosyalarının `.update()` merge'ü
+  ile hesaplandı (spot-check: XGB weekday n_estimators 1000→320, tree_method eklendi
+  — JSON'un gerçekten üzerine yazdığı doğrulandı). GDZ'de HPO yok (B5) — params.json
+  doğrudan `live/pipeline/04_predict_48h.py:62`/`src/gbdt_backtest.py:58`/
+  `src/catboost_backtest.py:34`'teki sabit dict'leri taşıyor. `training_regime.json`
+  ADM için `config_live.py`'yi, GDZ için `config.py`+`config_live_gdz.py`'yi DİNAMİK
+  import ile okuyor (statik kopya değil — script her çalıştığında o anki config'i
+  yansıtır). `feature_list.txt` gerçek feature matrix parquet'lerinden (ADM: 157 kolon/
+  74.400 satır; GDZ: benzer) kolon+dtype dump'ı — P0.smoke'un ürettiği dosyalar
+  kullanıldı. `MODEL_CARD.md` audit §G bulgularını (B1/B5/B6/B7/B8/B10/B12/B13/B14/B15)
+  model bazında eşleyecek şekilde yazıldı. Registry, canlı OneDrive koduna hiç
+  dokunmadan sadece `C:\dev\stlf-lab` içinde üretildi (L8).
+
+- **2026-07-16 (P0 + P0.smoke tamamlandı — laptop 2 kurulumu)** · OneDrive senkron
+  kontrolü: `adm live/data/master.parquet` (74.832 satır) ve `gdz talep/Input/GDZ_MASTER.parquet`
+  (74.833 satır) ikisi de tam senkronize, placeholder değil — sorun yok. `bootstrap_lab.py`
+  ilk çalıştırmada ÇÖKTÜ: `patch_file`'da `re.subn(pattern, replacement, ...)` çağrısında
+  `replacement` düz string olarak verildiği için, hedef yol `C:\dev\stlf-lab\delivery`
+  içindeki `\d` (`\dev`'den) Python re modülü tarafından geçersiz bir replacement-escape
+  sanılıp `re.PatternError: bad escape \d` fırlattı — OneDrive'la ilgisiz, deterministik
+  bir script bug'ı (hedef `C:\dev\...` olduğu sürece her makinede patlar). Düzeltme:
+  `re.subn(pattern, lambda m: replacement, ...)` (backslash-escape yorumlamasını bypass
+  eder). Düzeltme sonrası bootstrap TAMAM koştu, 8/8 DOGRULAMA [OK]. Yan not: `git commit`
+  adımı bu makinede `user.name`/`user.email` tanımsız olduğu için başarısız oldu (git config
+  global olarak değiştirilmedi — kullanıcıya bırakıldı); `C:\dev\stlf-lab` git-init edilmiş
+  ama ilk commit yok, dosyalar stage'de bekliyor. Ortam kontrolü: Python 3.13.7,
+  xgboost/lightgbm/catboost/shap/duckdb/torch/chronos hepsi kurulu — pip install
+  gerekmedi (L14 ihlali yok). `setx PYTHONUTF8 1` çalıştırıldı (registry'ye yazıldı;
+  bu oturumdaki alt-process'lerde henüz `$env:PYTHONUTF8` boş görünüyor — yeni bir
+  interaktif terminalde etkinleşmesi bekleniyor, ADM/GDZ script'lerine inline
+  `PYTHONUTF8=1` verilerek smoke testler zaten sorunsuz çalıştı). Smoke testler:
+  her iki tenant'ta da son actual tarih 2026-07-15 (ADM ve GDZ master'da doğrulandı)
+  → smoke günü 2026-07-12 (`son actual - 3 gün`) seçildi. ADM
+  (`backtest_walkforward.py --start 2026-07-12 --end 2026-07-12 --force`):
+  **Basarili: 1 | Hata: 0**, teslim `ADM_forecast_2026-07-12.xlsx`. GDZ
+  (`backtest_walkforward_gdz.py --start 2026-07-12 --end 2026-07-12`):
+  **Basarili: 1 | Hata: 0**, teslim `GDZ_forecast_2026-07-12.xlsx` (bir Sanity UYARI
+  var — saat 7'de %25 out-of-band, bloklayıcı değil). Log izolasyonu doğrulandı:
+  `C:\dev\stlf-lab\_logs\{adm,gdz}\forecast_log\...\target_date=2026-07-12` altında
+  yazıldı; canlı OneDrive'daki `2026-07-12` adlı dosyaların değişiklik tarihleri
+  2026-07-11/12 (bugünden, 2026-07-16'dan önce) — smoke test canlı dosyalara
+  DOKUNMADI, mtime kontrolüyle doğrulandı. P0/P0.smoke §C'de TAMAM işaretlendi.
+  P1 (build_registry.py) bu oturumda başlanmadı — kullanıcı onayı bekleniyor.
 
 - **2026-07-16 (P4 açık-uçlu sorgu eklendi)** · Kullanıcı önceki düzeltmeyi ("day_of_week +
   is_day_after_weekend") YETERSİZ buldu — "bunun dışında da olabilecek TÜM kombinasyonlar,

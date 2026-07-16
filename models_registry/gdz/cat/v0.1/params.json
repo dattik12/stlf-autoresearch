@@ -1,0 +1,14 @@
+{
+  "model": {
+    "loss_function": "MAE",
+    "eval_metric": "MAPE",
+    "iterations": 1000,
+    "depth": 6,
+    "learning_rate": 0.03,
+    "l2_leaf_reg": 3.0,
+    "random_seed": 42,
+    "verbose": false
+  },
+  "_source": "src/catboost_backtest.py:34 (CAT_PARAMS)",
+  "hpo": "YOK (B5) — elle/benzer-karmasiklikta secilmis sabitler, HPO JSON'u yok"
+}
