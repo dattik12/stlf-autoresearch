@@ -107,8 +107,8 @@
 | P0.smoke | 2 tenant × 1 gün walkforward smoke | TAMAM | ADM+GDZ ikisi de Basarili:1\|Hata:0, 2026-07-16 — bkz. §H |
 | P1 | v0.1 model registry (8 × MODEL_CARD) | TAMAM | 8/8 üretildi, 2026-07-16 — bkz. §H |
 | P2 | Loglama yükseltmesi + eksik-log audit | TAMAM | training_meta.json + Chronos quantiles, 2026-07-16 — bkz. §H |
-| P3 | Eval protokolü (split/DM/Ladder/Judge) | BEKLİYOR | planın kalbi; L0/L1 burada doğar |
-| P3.folds | Fold envanteri üretimi (gece koşuları) | BEKLİYOR | ~365/tenant hedef; GDZ 88 REGEN cache'te |
+| P3 | Eval protokolü (split/DM/Ladder/Judge) | TAMAM | kod+smoke-test 2026-07-16 — bkz. §H; split PRELIMINARY (küçük N), P3.folds sonrası yeniden üretilecek |
+| P3.folds | Fold envanteri üretimi (gece koşuları) | BEKLİYOR | ~365/tenant hedef; şu an ADM 37, GDZ 90 REGEN cache'te |
 | P4 | Diagnostic motoru → DIAGNOSIS.md | BEKLİYOR | priority skoru + SHAP (L6) |
 | P5 | Ledger + program.md | BEKLİYOR | 7 hipotez kategorisi, removal zorunlu |
 | P6.0 | Sıralama/eşzamanlılık politikası + `preflight.py` lock | TAMAM | `campaign/.active_campaign` kilidi — bkz. §H 2026-07-16 |
@@ -304,6 +304,41 @@ Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi ede
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P3 tamamlandı — eval protokolü, kod+smoke-test)** ·
+  `campaign/eval_protocol.py` + `campaign/judge.py` yazıldı, uçtan uca smoke-test
+  edildi. **Fold envanteri**: `build_fold_table()` mevcut REGEN cache'ini
+  (ADM 37, GDZ 90 origin — P3.folds'un hedeflediği ~365'in altında, ayrı ayrı
+  §C satırı olarak BEKLİYOR bırakıldı) master parquet actuals'ıyla join edip
+  origin×model bazında MAPE üretiyor. **Split**: `make_split()` KRONOLOJIK
+  (rastgele DEĞİL — sızıntıyı önlemek için locked her zaman en yeni dilim)
+  dev/gate/locked ≈%60/25/15 böler; sonuç `campaign/state/split_{adm,gdz}.json`'a
+  `"preliminary": true` etiketiyle yazıldı — P3.folds bitince BİLİNÇLİ olarak
+  yeniden üretilmesi gerektiği split JSON'un kendi içinde not edildi (otomatik
+  büyümüyor, L0 "üretim sonrası READ-ONLY" kuralı gereği). **L0 kilidi**:
+  `_update_lock()`/`verify_lock()` eval_protocol.py + split JSON'un SHA256'sını
+  `campaign/state/eval_lock.json`'a yazıp doğruluyor — smoke-testte `verify_lock()`
+  her iki tenant için de `True` döndü. **DM testi**: paired, Newey-West HAC
+  varyans (Bartlett çekirdeği) + Harvey-Leybourne-Newbold küçük-örneklem
+  düzeltmesi (T küçük olduğu için — naif t-test L9 gereği YASAK, kullanılmadı).
+  **Ladder gate**: τ = GATE dilimindeki baseline MAPE serisinin blok-bootstrap
+  SE'si (`compute_tau()`, kampanya başında donuyor); smoke-testte ADM τ=0.48,
+  GDZ τ=0.35. Doğrulama gözlemi (davranışı KANITLADI): GDZ'de ENSEMBLE vs XGB
+  DM testi p=0.049 (klasik anlamda "anlamlı") ama delta=0.20 < τ=0.35 olduğu
+  için `ladder_gate()` yine de `{"passed": False}` döndü — yani eşik KASITLI
+  OLARAK düz anlamlılıktan daha katı (çoklu-karşılaştırma/adaptif-analiz
+  koruması, audit'in pivot notundaki "adaptive-data-analysis korumaları" hedefi
+  ile tutarlı). **Judge (L1)**: `judge.py` ayrı process olarak locked dilimi
+  okuyor, stdout'a SADECE GEÇTİ/KALDI/BUDGET_ASILDI basıyor; denetim izi
+  (`judge_ledger.json`) kasıtlı olarak sayısal skor İÇERMİYOR (sadece karar+
+  zaman damgası+bakış no). Bakış-sayacı smoke-testte 6 kez çağrılarak doğrulandı:
+  5/5 "GEÇTİ", 6. çağrı "BUDGET_ASILDI" ile reddedildi (LAB_PLAN §B-L1 "kampanya
+  başına maks 5 bakış"). Smoke-test ledger'ları (`campaign_id=smoketest_r1`)
+  gerçek kampanyalarla karışmasın diye temizlendi; split/tau/lock dosyaları
+  KALICI (gerçek P3 çıktısı). `py_compile` fast-fail önceden yapıldı (L3
+  deseni). **Açık not**: fold-level loss şu an origin başına TEK skaler MAPE
+  (T+1+T+2 birleşik, 48h) — horizon-ayrık analiz `build_fold_table(horizon=...)`
+  parametresiyle zaten destekleniyor ama split/tau varsayılanı birleşik.
 
 - **2026-07-16 (P2 tamamlandı — loglama yükseltmesi)** · İlk adım (`campaign/
   P2_eksik_log_audit.md`): forecast_log şeması (`monitoring/schema.py`) tahmin
