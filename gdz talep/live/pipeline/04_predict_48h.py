@@ -41,7 +41,7 @@ sys.path.insert(0, str(ROOT.parent / "src"))
 from config_live_gdz import (
     DATA_DIR, MODELS_DIR, GDZ_CHRONOS_LORA_DIR,
     MODEL_LGBM_PATH, MODEL_CAT_PATH, MODEL_XGB_PATH,
-    LOG_ROOT,
+    LOG_ROOT, SKIP_CHRONOS,
 )
 
 # STLF-LAB P2 (loglama yükseltmesi, LAB_PLAN.md §P2) — canlı repoya YOK, sadece
@@ -244,16 +244,24 @@ def run() -> dict:
     gbdt_preds, t1_proxy_gbdt = train_and_predict_gbdt(feature_df, train_mask, t1_idx, t2_idx)
 
     chronos_ok = True
-    try:
-        chronos_t1, chronos_t2 = predict_chronos(feature_df, origin_pos)
-        gbdt_preds["CHRONOS_T1_Pred"] = chronos_t1
-        gbdt_preds["CHRONOS_T2_Pred"] = chronos_t2
-        print("     [Chronos] tamamlandı")
-    except Exception as e:
-        import traceback; traceback.print_exc()
-        log.warning(f"[04] CHRONOS_FAILED — GBDT-only ensemble devrede: {e}")
-        print(f"     [Chronos] Uyarı: {e} — atlandı, ensemble GBDT-only'ye düşüyor")
+    if SKIP_CHRONOS:
+        # STLF-LAB P6 (§B-L5) — GBDT tek-model kampanyası bu fold'u koşturuyor,
+        # Chronos hedef model DEĞİL. VAR OLAN "Chronos çöktü" fallback yoluna
+        # (chronos_ok=False, GBDT-only ensemble) kasıtlı olarak düşülür — canlıda
+        # SKIP_CHRONOS her zaman False, bu dal orada asla tetiklenmez.
+        print("     [Chronos] SKIP_CHRONOS=True (kampanya modu) — atlandı")
         chronos_ok = False
+    else:
+        try:
+            chronos_t1, chronos_t2 = predict_chronos(feature_df, origin_pos)
+            gbdt_preds["CHRONOS_T1_Pred"] = chronos_t1
+            gbdt_preds["CHRONOS_T2_Pred"] = chronos_t2
+            print("     [Chronos] tamamlandı")
+        except Exception as e:
+            import traceback; traceback.print_exc()
+            log.warning(f"[04] CHRONOS_FAILED — GBDT-only ensemble devrede: {e}")
+            print(f"     [Chronos] Uyarı: {e} — atlandı, ensemble GBDT-only'ye düşüyor")
+            chronos_ok = False
 
     # ── T2 ensemble (TESLİM) — ters-MAPE ağırlıklı ortalama (2026-07-07
     # kalibrasyon turu, bkz. config_live_gdz.py:DEFAULT_ENSEMBLE_WEIGHTS ve

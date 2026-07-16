@@ -29,7 +29,7 @@ from config_live import (
     MODEL_XGB_PATH, MODEL_LGBM_PATH, MODEL_LGBM_WD_SAT, MODEL_LGBM_WE,
     MODEL_XGB_WD_SAT, MODEL_XGB_WE, MODEL_STACKER_PATH,
     CHRONOS_MODEL_ID, CHRONOS_ADAPTER_PATH, CHRONOS_CONTEXT_LENGTH,
-    CHRONOS_FORCE_CPU, CHRONOS_USE_COVARIATES,
+    CHRONOS_FORCE_CPU, CHRONOS_USE_COVARIATES, SKIP_CHRONOS,
     WEATHER_STATIONS, CALIBRATED_ENSEMBLE_WEIGHTS,
     ENABLE_CAT_HOLIDAY_OVERRIDE,
     LOG_ROOT,
@@ -562,20 +562,29 @@ def run() -> dict:
 
     # Chronos prediction
     chronos_ok = True
-    try:
-        chronos_pred = predict_chronos(feature_df, train_idx, deliver, CHRONOS_CONTEXT_LENGTH)
-        gbdt_preds["CHRONOS_Pred"] = chronos_pred
-        print("     [Chronos] tamamlandı")
-    except Exception as e:
-        # Sessiz fallback tehlikeli: Chronos çökerse CHRONOS_Pred = XGB olur ve
-        # "4-model ensemble" aslında XGB'yi iki kez sayar (canlıda tespit edilen
-        # gerçek bir durum — 07-01/07-03 run'ları). run log'una GÜRÜLTÜLÜ uyarı
-        # düş + summary.json'da chronos_ok=False ile makine-okunur işaretle.
-        print(f"     [Chronos] Uyarı: {e} — atlandı")
-        import traceback; traceback.print_exc()
-        log.warning(f"[04] CHRONOS_FAILED — XGB fallback devrede (ensemble'da XGB çift sayılıyor): {e}")
+    if SKIP_CHRONOS:
+        # STLF-LAB P6 (§B-L5) — GBDT tek-model kampanyası bu fold'u koşturuyor,
+        # Chronos hedef model DEĞİL. VAR OLAN "Chronos çöktü" fallback yoluna
+        # (chronos_ok=False, CHRONOS_Pred=XGB kopyası) kasıtlı olarak düşülür —
+        # canlıda SKIP_CHRONOS her zaman False, bu dal orada asla tetiklenmez.
+        print("     [Chronos] SKIP_CHRONOS=True (kampanya modu) — atlandı")
         gbdt_preds["CHRONOS_Pred"] = gbdt_preds["XGB_Pred"].loc[deliver_idx]
         chronos_ok = False
+    else:
+        try:
+            chronos_pred = predict_chronos(feature_df, train_idx, deliver, CHRONOS_CONTEXT_LENGTH)
+            gbdt_preds["CHRONOS_Pred"] = chronos_pred
+            print("     [Chronos] tamamlandı")
+        except Exception as e:
+            # Sessiz fallback tehlikeli: Chronos çökerse CHRONOS_Pred = XGB olur ve
+            # "4-model ensemble" aslında XGB'yi iki kez sayar (canlıda tespit edilen
+            # gerçek bir durum — 07-01/07-03 run'ları). run log'una GÜRÜLTÜLÜ uyarı
+            # düş + summary.json'da chronos_ok=False ile makine-okunur işaretle.
+            print(f"     [Chronos] Uyarı: {e} — atlandı")
+            import traceback; traceback.print_exc()
+            log.warning(f"[04] CHRONOS_FAILED — XGB fallback devrede (ensemble'da XGB çift sayılıyor): {e}")
+            gbdt_preds["CHRONOS_Pred"] = gbdt_preds["XGB_Pred"].loc[deliver_idx]
+            chronos_ok = False
 
     cat_present = "CAT_Pred" in gbdt_preds
 

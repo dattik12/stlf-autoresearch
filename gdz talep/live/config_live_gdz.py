@@ -165,6 +165,13 @@ FROZEN_ARTEFACTS: list = []
 # Büyük donmuş adapter (kullanılmıyor ama varsa parmak izi manifest'e düşer).
 CHRONOS_ADAPTER_DIR = GDZ_CHRONOS_LORA_DIR
 
+# STLF-LAB P6 (kampanya, LAB_PLAN.md §B-L5) — canlıda HER ZAMAN False, sadece
+# GBDT tek-model kampanyalarında evaluate.py bunu geçici olarak True'ya çeker
+# (bkz. ADM config_live.py:SKIP_CHRONOS — aynı desen, aynı gerekçe). True
+# olduğunda 04_predict_48h.py ZATEN VAR OLAN "Chronos çöktü" fallback yolunu
+# (chronos_ok=False, GBDT-only ensemble) tetikler.
+SKIP_CHRONOS = False
+
 # ── Faz 2 (monitoring refactor, 2026-07-10): ortak monitoring/ paketi için ────
 # monitoring/ "adm live/" altında yaşıyor (git-tracked orada) — GDZ buraya
 # sys.path ile erişir. TenantConfig instance'ı — src/forecast_logger.py ve

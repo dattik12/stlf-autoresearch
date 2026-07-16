@@ -222,6 +222,16 @@ CHRONOS_CONTEXT_LENGTH = 2048
 CHRONOS_FORCE_CPU     = True
 CHRONOS_USE_COVARIATES = True
 
+# STLF-LAB P6 (kampanya, LAB_PLAN.md §B-L5) — canlıda HER ZAMAN False, sadece
+# GBDT tek-model kampanyalarında evaluate.py bunu geçici olarak True'ya çeker
+# (asof_regen.py'nin OUTPUT_DIR yönlendirme deseniyle aynı: monkeypatch, regen_one()
+# çağrısından önce set edilir, sonra geri alınır). Chronos CPU'da ~4-5 dk/origin
+# sürüyor (2026-07-16 ölçüldü) — bir GBDT kampanyasının onu her fold'da koşturması
+# rung bütçelerini saatler mertebesine çıkarır. True olduğunda 04_predict_48h.py
+# ZATEN VAR OLAN "Chronos çöktü" fallback yolunu (chronos_ok=False, CHRONOS_Pred=
+# XGB kopyası) tetikler — yeni bir davranış İCAT EDİLMEZ.
+SKIP_CHRONOS = False
+
 # ── Post-process artefaktları (donmuş) ────────────────────────────────────────
 PV_BIAS_LOOKUP_T1   = MODELS_DIR / "pv_bias_lookup.json"
 PV_BIAS_LOOKUP_T2   = MODELS_DIR / "pv_bias_lookup_t2.json"
