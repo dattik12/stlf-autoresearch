@@ -116,7 +116,7 @@
 | P6 | Kampanya koşucusu + kuru-koşu | TAMAM | 2026-07-16 — bkz. §H; gerçek regen_one() testi + dummy kuru-koşu ikisi de GEÇTİ; `--replay`/`--workers` (L12) P6.1'e ertelendi |
 | P6.c1 | İlk gerçek kampanya: GDZ-XGB veya GDZ-LGBM | BEKLİYOR | hiç HPO görmedi — en yüksek kazanç; GATE maliyeti GDZ'de ~205dk/promote çağrısı, plana göre |
 | P7 | Terfi yolu + rolling holdout düzeni | BEKLİYOR | K0 canlı governance'a bağlanır |
-| P8 | Dışarıdan izleme/tracking (kampanya gözlemlenebilirliği) | BEKLİYOR | kullanıcı talebi 2026-07-16; ledger read-only rapor + round/karar akışının insan tarafından takibi — §P8 |
+| P8 | Dışarıdan izleme/tracking (kampanya gözlemlenebilirliği) | KISMİ | 2026-07-16 — `campaign/dashboard.py` TAMAM (fold ilerlemesi + 8 model MAPE trendi + kampanya döngüsü), bkz. §H; kalan: canlı/otomatik yenileme, judge bakış sayacı görünümü |
 
 ## §P — FAZ SPESİFİKASYONLARI (özet — ayrıntı gerektiren fazlar kendi md'sini doğurur)
 
@@ -330,6 +330,52 @@ Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi ede
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P3.folds başlatıldı + P8 kısmi — dashboard.py)** · Kullanıcı
+  "8 model için de MAPE skorunu takip etmek istiyorum, ilerledikçe grafikler...
+  full gözlemlenebilir olsun" dedi. Önce **P3.folds** başlatıldı: ADM
+  (`backtest_walkforward.py --start 2025-07-10 --end 2026-07-15`) ve GDZ
+  (`backtest_walkforward_gdz.py`, aynı aralık) PowerShell `Start-Process` ile
+  **chat oturumundan bağımsız, gerçek Windows süreçleri** olarak başlatıldı
+  (ADM PID 11520, GDZ PID 8580) — laptop açık kaldığı sürece devam ederler.
+  Tahmini süre ~26 saat (paralel; ADM ~334 eksik gün × ~280s, GDZ ~281 eksik
+  gün × ~310s — ayrı sandbox'lar kullandıkları için çakışmıyorlar).
+  **Yanlış alarm (ve düzeltmesi)**: ilk izleme denemesinde Git Bash'in `kill -0
+  <PID>` kontrolü her iki süreci de "ölü" gösterdi — MSYS'in native Windows
+  PID'lerini doğru tanımaması yüzünden YANLIŞ NEGATİF. PowerShell'in
+  `Get-Process` ile çapraz kontrolü gerçek durumu gösterdi (CPU zamanı gerçek
+  ve büyüyor, `Responding: True`) — süreçler hiç ölmemişti. Ayrıca stdout
+  dosyaya yönlendirilince Python'ın blok-tamponlaması yüzünden log dosyası
+  başta boş görünüyordu (stderr unbuffered olduğu için o hemen doluyordu) —
+  gerçek ilerleme sinyali dosya-sistemi seviyesinde (REGEN dosya sayısı artışı)
+  doğrulandı, `kill -0` DEĞİL. Ders: Windows'ta PowerShell-başlatılan
+  süreçleri Git Bash'ten kontrol ederken `kill -0` güvenilmez, `Get-Process`
+  kullan.
+  **dashboard.py (P8'in ilk somut parçası)**: `campaign/dashboard.py` +
+  `campaign/dashboard_template.html` yazıldı — `eval_protocol.
+  build_fold_table()`'dan 4 temel modelin (XGB/LGBM/CAT/CHRONOS) origin-bazlı
+  MAPE serisini + fold envanteri ilerlemesini (mevcut/365) + varsa aktif
+  kampanyanın ledger özetini (round/kategori/karar) okuyup self-contained bir
+  HTML'e gömer (LOCKED veriye dokunmaz, L1 izleme katmanı için de bağlayıcı;
+  kampanya yoksa açıkça "idle" gösterir, uydurma veri yok). `dataviz` +
+  `artifact-design` skill'leri kullanıldı — referans paletten (önceden
+  doğrulanmış) 4 model için SABİT SIRALI kategorik renk + ayrı durum renkleri
+  (kabul/red/bekliyor) + turuncu/bakır vurgu (elektrik dağıtım temasına bilinçli
+  seçim) atandı. Hand-rolled SVG line chart (CDN yasak, artifact CSP'si),
+  hover crosshair+tooltip. **Testte 2 gerçek hata bulundu**: (1) yazarken bir
+  satıra geçersiz JS sözdizimi (`padR: undefined`) sızmış — `py_compile`
+  bunu YAKALAYAMAZDI (JS, Python dosyasında gömülü), tarayıcıda DOM
+  incelenerek bulundu; (2) `<meta charset="utf-8">` unutulmuştu, yerel
+  önizlemede Türkçe karakterler bozuk çıkıyordu. İkisi de düzeltildi.
+  Doğrulama: Browser pane'de gerçekten açılıp (screenshot aracı zaman aşımına
+  uğradı, DOM/CSS/hover JS ile incelenerek doğrulandı) 2 grafikte 4'er path
+  (gerçek koordinat verisi), renkler doğru çözülüyor, hover tooltip gerçek
+  tarih+MAPE gösteriyor. Artifact olarak yayınlandı:
+  https://claude.ai/code/artifact/9cc235ed-513c-4834-9332-53710c5229e3 — her
+  güncellemede `python campaign/dashboard.py` + aynı dosya yoluyla yeniden
+  publish gerekir (canlı/otomatik yenileme YOK, bilinçli sınır, P8 kalan işi).
+  `campaign/dashboard.html` (üretilen çıktı) .gitignore'a eklendi — kaynak
+  değil, dashboard.py + dashboard_template.html commit'li.
 
 - **2026-07-16 (P6 tamamlandı — kampanya koşucusu: SKIP_CHRONOS + apply_and_check
   + evaluate + promote; gerçek regen testi + dummy kuru-koşu ikisi de GEÇTİ)** ·
