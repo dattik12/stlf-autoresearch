@@ -130,6 +130,29 @@ class ChronosInferenceWrapper:
             target="y",
             validate_inputs=False,
         )
+        # STLF-LAB P2 (LAB_PLAN.md §P2): medyana indirgemeden ÖNCE TÜM quantile
+        # çıktılarını logla — canlı davranışı DEĞİŞTİRMEZ (best-effort, hata
+        # yutulur), sadece pred_df zaten hesaplanmışken bir kopyasını kaydeder.
+        try:
+            import sys as _sys
+            from pathlib import Path as _Path
+            _lab_root = _Path(__file__).resolve().parents[2]
+            if str(_lab_root) not in _sys.path:
+                _sys.path.insert(0, str(_lab_root))
+            from campaign.training_meta import log_chronos_quantiles
+            from config_live import LOG_ROOT as _LOG_ROOT
+            _qcols = [c for c in ["0.1", "0.5", "0.9"] if c in pred_df.columns]
+            if _qcols:
+                log_chronos_quantiles(
+                    lambda: _LOG_ROOT, tenant="ADM", stage="predict_horizon",
+                    quantile_levels=[float(c) for c in _qcols],
+                    values=pred_df[_qcols].to_numpy(dtype=np.float64),
+                    index=pred_df["ds"] if "ds" in pred_df.columns else None,
+                    fallback_active="predictions" in pred_df.columns and "0.5" not in pred_df.columns,
+                )
+        except Exception as _e:
+            print(f"[Chronos] UYARI: quantile log yazılamadı (tahmin etkilenmez): {_e}")
+
         if "predictions" in pred_df.columns:
             vals = pred_df["predictions"].values
         else:

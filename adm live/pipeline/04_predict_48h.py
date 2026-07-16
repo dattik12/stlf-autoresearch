@@ -32,7 +32,12 @@ from config_live import (
     CHRONOS_FORCE_CPU, CHRONOS_USE_COVARIATES,
     WEATHER_STATIONS, CALIBRATED_ENSEMBLE_WEIGHTS,
     ENABLE_CAT_HOLIDAY_OVERRIDE,
+    LOG_ROOT,
 )
+
+# STLF-LAB P2 (loglama yükseltmesi, LAB_PLAN.md §P2) — canlı repoya YOK, sadece
+# lab kopyasında. campaign/ paketini import edebilmek için LAB kökünü path'e ekle.
+sys.path.insert(0, str(ROOT.parent))
 
 FEATURE_MATRIX_PATH   = DATA_DIR / "weather_cache" / "feature_matrix.parquet"
 RAW_PREDICTIONS_PATH  = DATA_DIR / "weather_cache" / "raw_predictions.parquet"
@@ -233,6 +238,18 @@ def _predict_recursive(model, feature_df, train_idx, steps, feature_cols):
         all_preds.append(step_pred)
 
     return np.concatenate(all_preds)
+
+
+# STLF-LAB P2: training_meta.json sarmalayıcısı (LAB_PLAN.md §P2) — orijinal
+# fonksiyonun gövdesine dokunmaz, sadece isim yeniden bağlanır.
+try:
+    from campaign.training_meta import wrap_predict_recursive_adm
+    from src.recency_weight import recency_sample_weight as _recency_sample_weight
+    _predict_recursive = wrap_predict_recursive_adm(
+        _predict_recursive, lambda: LOG_ROOT, RAW_TARGET_COL, _recency_sample_weight,
+    )
+except Exception as _e:
+    print(f"[TrainingMeta] UYARI: P2 sarmalayıcı devreye alınamadı, ham fonksiyon kullanılıyor: {_e}")
 
 
 # ── Model training + prediction ──────────────────────────────────────────────

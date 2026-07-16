@@ -41,7 +41,12 @@ sys.path.insert(0, str(ROOT.parent / "src"))
 from config_live_gdz import (
     DATA_DIR, MODELS_DIR, GDZ_CHRONOS_LORA_DIR,
     MODEL_LGBM_PATH, MODEL_CAT_PATH, MODEL_XGB_PATH,
+    LOG_ROOT,
 )
+
+# STLF-LAB P2 (loglama yükseltmesi, LAB_PLAN.md §P2) — canlı repoya YOK, sadece
+# lab kopyasında. campaign/ paketini import edebilmek için LAB kökünü path'e ekle.
+sys.path.insert(0, str(ROOT.parent.parent))
 from config import RAW_TARGET_COL, CHRONOS_CONTEXT_LENGTH, CHRONOS_USE_COVARIATES
 from gbdt_features import build_t1_dataset, build_t2_dataset, apply_recursive_substitution
 from gbdt_backtest import LGB_PARAMS
@@ -161,6 +166,19 @@ def train_and_predict_gbdt(feature_df: pd.DataFrame, train_mask: np.ndarray,
     return preds, t1_proxy
 
 
+# STLF-LAB P2: training_meta.json sarmalayıcısı (LAB_PLAN.md §P2) — orijinal
+# fonksiyonun gövdesine dokunmaz, sadece isim yeniden bağlanır.
+try:
+    from campaign.training_meta import wrap_train_and_predict_gbdt_gdz
+    train_and_predict_gbdt = wrap_train_and_predict_gbdt_gdz(
+        train_and_predict_gbdt, lambda: LOG_ROOT,
+        build_t1_dataset, build_t2_dataset, recency_sample_weight,
+        {"LGBM": LGB_PARAMS, "CAT": CAT_PARAMS, "XGB": XGB_PARAMS},
+    )
+except Exception as _e:
+    print(f"[TrainingMeta] UYARI: P2 sarmalayıcı devreye alınamadı, ham fonksiyon kullanılıyor: {_e}")
+
+
 def predict_chronos(feature_df: pd.DataFrame, origin_pos: int) -> tuple:
     """GDZ'nin GDZChronosPipeline'ı (zero-shot) — canlı feature_matrix'i panel
     olarak inject eder (statik PARQUET_CACHE okumaz), origin_pos'tan itibaren
@@ -184,6 +202,21 @@ def predict_chronos(feature_df: pd.DataFrame, origin_pos: int) -> tuple:
 
     quantile_levels = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
     pred_48h = pipe.predict_48h_recursive(origin_idx=origin_pos, quantile_levels=quantile_levels)
+
+    # STLF-LAB P2 (LAB_PLAN.md §P2): medyana indirgemeden ÖNCE TÜM quantile
+    # çıktılarını logla — canlı davranışı DEĞİŞTİRMEZ (best-effort, hata yutulur).
+    try:
+        from campaign.training_meta import log_chronos_quantiles
+        _idx = panel.index[origin_pos: origin_pos + 48]
+        log_chronos_quantiles(
+            lambda: LOG_ROOT, tenant="GDZ", stage="predict_48h_recursive",
+            quantile_levels=quantile_levels, values=pred_48h,
+            index=_idx if len(_idx) == pred_48h.shape[0] else None,
+            fallback_active=(0.5 not in quantile_levels),
+        )
+    except Exception as _e:
+        print(f"[Chronos] UYARI: quantile log yazılamadı (tahmin etkilenmez): {_e}")
+
     t1_pred, t2_pred = pipe.split_horizons(pred_48h)
     t1_median = pipe.get_median(t1_pred, quantile_levels)
     t2_median = pipe.get_median(t2_pred, quantile_levels)

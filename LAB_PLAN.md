@@ -106,7 +106,7 @@
 | P0 | Lab kurulumu (bootstrap_lab.py) | TAMAM | laptop 2, 2026-07-16 — bkz. §H |
 | P0.smoke | 2 tenant × 1 gün walkforward smoke | TAMAM | ADM+GDZ ikisi de Basarili:1\|Hata:0, 2026-07-16 — bkz. §H |
 | P1 | v0.1 model registry (8 × MODEL_CARD) | TAMAM | 8/8 üretildi, 2026-07-16 — bkz. §H |
-| P2 | Loglama yükseltmesi + eksik-log audit | BEKLİYOR | training_meta.json sidecar, Chronos quantiles |
+| P2 | Loglama yükseltmesi + eksik-log audit | TAMAM | training_meta.json + Chronos quantiles, 2026-07-16 — bkz. §H |
 | P3 | Eval protokolü (split/DM/Ladder/Judge) | BEKLİYOR | planın kalbi; L0/L1 burada doğar |
 | P3.folds | Fold envanteri üretimi (gece koşuları) | BEKLİYOR | ~365/tenant hedef; GDZ 88 REGEN cache'te |
 | P4 | Diagnostic motoru → DIAGNOSIS.md | BEKLİYOR | priority skoru + SHAP (L6) |
@@ -304,6 +304,44 @@ Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi ede
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P2 tamamlandı — loglama yükseltmesi)** · İlk adım (`campaign/
+  P2_eksik_log_audit.md`): forecast_log şeması (`monitoring/schema.py`) tahmin
+  sonucu + ensemble/postprocess zincirini iyi kapsıyor ama eğitim tarafını hiç
+  kapsamıyor — `model_versions`/`feature_snapshot_ref` alanları şemada VAR ama
+  pratikte hep boş (`"{}"`/`None`, gerçek forecast_log'dan doğrulandı); best_iteration/
+  train-window/sample-weight/feature-hash/fit-süresi/kütüphane-sürümü hiçbir yerde
+  yok; Chronos quantile'ları HESAPLANIP medyana indirgendikten sonra atılıyor (ADM:
+  `chronos_manager.py::predict_horizon`; GDZ: `04_predict_48h.py::predict_chronos`).
+  `campaign/training_meta.py` yazıldı (tenant'a dokunmayan paylaşılan modül) ve HER
+  İKİ tenant'ın `pipeline/04_predict_48h.py`'sine SARMALAYICI olarak bağlandı:
+  ADM `_predict_recursive` fonksiyon-adı-yeniden-bağlama (`_predict_recursive =
+  wrap_predict_recursive_adm(...)`) ile, GDZ `train_and_predict_gbdt` aynı desenle —
+  ikisinde de orijinal fonksiyon GÖVDESİ değişmedi, sadece egitim BİTTİKTEN SONRA
+  `manager.model`'i (ADM) veya zaten-import-edilmiş pure fonksiyonları tekrar
+  çağırarak (GDZ — train1/train2/sw1/sw2 fonksiyon-içi lokal olduğu için dışarıdan
+  erişilemiyordu) training_meta.json üretiliyor. **best_iteration YAKLAŞIKLIĞI**:
+  ENABLE_GBDT_REFIT açıkken manager'lar erken-durdurmayla bulunan best_iteration'ı
+  n_estimators=best_iter ile TAM veride refit ediyor (early-stopping olmadan) — bu
+  yüzden refit sonrası modelin kendi `.best_iteration` özniteliği boş dönüyor;
+  `get_params()['n_estimators'/'iterations']` proxy'si kullanıldı. Doğrulama: ADM
+  smoke testinde proxy değerleri (166/134) konsol logundaki "Erken durdurma ile en
+  iyi iterasyon" mesajlarıyla BİREBİR eşleşti. Chronos quantile'ları için gerçek
+  discard noktası fonksiyon GÖVDESİ İÇİNDE olduğu için (medyan indirgemesi oradan
+  önce yapılamıyor) küçük, try/except korumalı bir ekleme gerekti: ADM
+  `src/chronos_manager.py::predict_horizon` içine, GDZ `04_predict_48h.py::
+  predict_chronos` içine — ikisi de `campaign.training_meta.log_chronos_quantiles`'ı
+  çağırıp TÜM quantile matrisini (ADM: 24×3, GDZ: 48×9) parquet+fallback-flag JSON
+  olarak `_logs/{adm,gdz}/chronos_quantiles/`'a yazıyor, hata durumunda tahmin
+  akışını ASLA bozmuyor (try/except + uyarı print). **Regresyon doğrulaması**: her
+  iki tenant'ta smoke testler AYNI girdiyle tekrar koşuldu — ADM ensemble ortalaması
+  1641.1 MWh, GDZ T2 ensemble 2320.0 MWh, ikisi de değişikliklerden ÖNCEKİYLE
+  BİREBİR AYNI (davranış değişmedi), `Basarili: 1 | Hata: 0` korundu, hiçbir
+  `[TrainingMeta]` uyarısı basılmadı. `py_compile` ile fast-fail kontrolü de
+  (L3 deseniyle aynı prensip) önceden yapıldı. Bilinen sınırlama: GDZ'de
+  `fit_seconds` 3 model + T1/T2 için TEK toplam ölçüm (per-model ayrım için
+  `train_and_predict_gbdt` gövdesine ek hook gerekir — P2.1 adayı, açık TODO
+  olarak `training_meta.py`'de `_caveat` alanında not edildi).
 
 - **2026-07-16 (P1 tamamlandı — v0.1 model registry)** · `campaign/build_registry.py`
   yazıldı ve çalıştırıldı: 8/8 kombinasyon (ADM/GDZ × xgboost/lgbm/cat/chronos) için
