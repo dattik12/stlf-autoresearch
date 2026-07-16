@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -169,9 +170,40 @@ def _sha256_file(path: Path) -> str:
 
 
 def make_split(tenant: str, dev_frac: float = 0.60, gate_frac: float = 0.25,
-               locked_frac: float = 0.15, preliminary: bool = True) -> dict:
-    """Origin'leri KRONOLOJIK sıraya göre dev/gate/locked'a böler (rastgele DEĞİL —
-    zaman serisi sızıntısını önlemek için locked HER ZAMAN en yeni dilim).
+               locked_frac: float = 0.15, preliminary: bool = True,
+               min_stratum_n: int = 3) -> dict:
+    """Origin'leri AY-STRATIFİYE dev/gate/locked'a böler (2026-07-16'da
+    kronolojik-tek-blok'tan değiştirildi — kullanıcı denetim talebi, bkz.
+    LAB_PLAN §H "split stratejisi" girdisi).
+
+    ESKİ TASARIM (tek kronolojik kesme): TÜM origin havuzu TEK bir kronolojik
+    kesme noktasıyla bölünüyordu (dev=ilk %60, gate=orta %25, locked=son %15).
+    Sorun: locked dilimi yılın yalnızca EN SON birkaç ayını kapsıyordu (ör.
+    ~365 origin'lik tam yılda locked ≈ son ~55 gün) — mevsimsel/bayram
+    segmentleri dev/gate/locked arasında SON DERECE dengesiz dağılıyordu (bir
+    bayram dev'de defalarca görülüp locked'ta HİÇ görülmeyebilirdi).
+
+    YENİ TASARIM (ay-stratifiye): origin'ler önce AYA göre gruplanır (YYYY-MM),
+    HER AY kendi içinde kronolojik sırayı koruyarak AYRI AYRI dev/gate/locked'a
+    bölünür (her ayın kendi ilk %60'ı dev, sonraki %25 gate, son %15 locked),
+    sonra tüm ayların dev/gate/locked listeleri birleştirilir. **Walk-forward'ın
+    NEDENSELLIK garantisi BOZULMAZ**: her origin'in kendi tahmini zaten kendi
+    'as-of' tarihine göre ORIGIN ÜRETİLİRKEN sabitlenmiş (bkz. asof_regen.py) —
+    bu split yalnızca hangi origin'in hangi ANALİZ ROLÜNÜ (dev/gate/locked)
+    oynayacağını belirler, origin'in KENDİ üretim biçimini değil.
+
+    Küçük ay-strata (n < `min_stratum_n`, güvenilir bir 60/25/15 bölme için
+    yetersiz): TAMAMI dev'e düşer, `small_strata` alanında raporlanır — gate/
+    locked'ı zorla doldurmak (ör. 1-2 origin'lik bir aydan "locked'a 1 tane
+    ayır") o dilimi anlamsız derecede gürültülü yapardı.
+
+    NOT (P3.folds tamamlanmadan önce geçerli): şu an (ADM/GDZ ~55-100 origin,
+    hedef 365) birçok ay hiç origin içermiyor ya da çok az içeriyor — bu split
+    dolayısıyla HÂLÂ PRELIMINARY'dir, P3.folds bitince BİLİNÇLİ olarak yeniden
+    üretilmelidir (`note` alanı bunu söyler; bkz. `validate_holiday_coverage()`
+    — dar segmentlerin (religious_pre_1/post_1/day_2/day_3) locked'ta n>=5
+    şartını karşılayıp karşılamadığını AÇIKÇA raporlar, sessizce varsaymaz).
+
     Split JSON diske yazılır ve `campaign/state/eval_lock.json`'a bu dosyanın +
     eval_protocol.py'nin SHA256 hash'i kaydedilir (L0)."""
     assert abs(dev_frac + gate_frac + locked_frac - 1.0) < 1e-6
@@ -180,17 +212,41 @@ def make_split(tenant: str, dev_frac: float = 0.60, gate_frac: float = 0.25,
     if n < 10:
         raise ValueError(f"{tenant}: split icin cok az origin ({n}) — P3.folds bekleniyor")
 
-    n_dev = int(round(n * dev_frac))
-    n_gate = int(round(n * gate_frac))
-    dev = origins[:n_dev]
-    gate = origins[n_dev:n_dev + n_gate]
-    locked = origins[n_dev + n_gate:]
+    strata: dict[str, list[str]] = {}
+    for o in origins:
+        strata.setdefault(o[:7], []).append(o)  # "YYYY-MM"
+
+    dev: list[str] = []
+    gate: list[str] = []
+    locked: list[str] = []
+    small_strata: list[list] = []
+    for month in sorted(strata):
+        month_origins = sorted(strata[month])
+        m = len(month_origins)
+        if m < min_stratum_n:
+            dev.extend(month_origins)
+            small_strata.append([month, m])
+            continue
+        m_dev = int(round(m * dev_frac))
+        m_gate = int(round(m * gate_frac))
+        dev.extend(month_origins[:m_dev])
+        gate.extend(month_origins[m_dev:m_dev + m_gate])
+        locked.extend(month_origins[m_dev + m_gate:])
+
+    dev, gate, locked = sorted(dev), sorted(gate), sorted(locked)
+    if small_strata:
+        print(f"[make_split] UYARI — {tenant}: {len(small_strata)} ay çok küçük "
+              f"(n<{min_stratum_n}), TAMAMI dev'e düştü (gate/locked'a katkısı YOK): "
+              f"{small_strata}")
 
     split = {
         "tenant": tenant,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "preliminary": preliminary,
         "n_origins_total": n,
+        "strategy": "month_stratified",  # 2026-07-16 öncesi: "chronological_single_cut"
+        "min_stratum_n": min_stratum_n,
+        "small_strata": small_strata,
         "dev": dev, "gate": gate, "locked": locked,
         "fractions": {"dev": dev_frac, "gate": gate_frac, "locked": locked_frac},
         "note": ("PRELIMINARY split — P3.folds (~365/tenant hedef) tamamlanmadan "
@@ -237,6 +293,62 @@ def load_split(tenant: str) -> dict:
     if not split_path.exists():
         raise FileNotFoundError(f"split yok: {split_path} — once make_split() calistir")
     return json.loads(split_path.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# tatil-segment kapsama doğrulaması (2026-07-16, kullanıcı denetim talebi) —
+# ay-stratifiye split'in İDDİA ETTİĞİ dengeyi GERÇEKTEN sağlayıp sağlamadığını
+# ölçer. `holiday_calendar.build_event_window_map()` — diagnose.py'nin
+# `_is_day_after_holiday`'iyle AYNI kaynak, elle senkron (canlı koda bağımlı
+# olmadan çalışsın diye kasıtlı tekrar, diagnose.py'deki notla aynı gerekçe).
+# ---------------------------------------------------------------------------
+
+DEFAULT_HOLIDAY_LABELS = ("religious_pre_1", "religious_post_1",
+                          "religious_day_2", "religious_day_3")
+
+
+def _origin_holiday_label(origin: str, event_map: dict) -> str:
+    d = datetime.strptime(origin, "%Y-%m-%d").date()
+    return event_map.get(d, "normal")
+
+
+def validate_holiday_coverage(tenant: str, min_n: int = 5,
+                              labels: tuple[str, ...] = DEFAULT_HOLIDAY_LABELS) -> pd.DataFrame:
+    """Her split diliminde (dev/gate/locked) verilen tatil-etiketlerinden kaç
+    origin var, gösterir + n>=min_n şartını (DM testinin kendi minimumu,
+    `diebold_mariano()`) sağlıyor mu işaretler. Amaç: bu sayı ALTINDA kalan
+    (özellikle LOCKED'ta) bir segment için DM testi/gate kararı istatistiksel
+    olarak ANLAMSIZ kalır — bu fonksiyon bunu SESSİZCE varsaymak yerine AÇIKÇA
+    ölçüp rapor eder (L9 — "metrikleri asla kendin hesaplama" ilkesiyle aynı
+    ruh: kapsam yeterliliği de kafadan varsayılmaz, ölçülür).
+
+    NOT — "religious_day_2_3" değil, `religious_day_2` + `religious_day_3` AYRI
+    AYRI raporlanır: `holiday_calendar.py`'de böyle TEK bir birleşik etiket
+    yok (yalnızca `religious_post_2_3` var, day_2/day_3 için yok) — varsayılan
+    liste (`DEFAULT_HOLIDAY_LABELS`) ikisini de içerir, istenirse `labels`
+    parametresiyle değiştirilebilir/genişletilebilir."""
+    if tenant == "ADM":
+        sys.path.insert(0, str(ADM_ROOT / "src"))
+    else:
+        sys.path.insert(0, str(GDZ_LIVE / "src"))
+    import holiday_calendar as hc
+
+    split = load_split(tenant)
+    all_origins = split["dev"] + split["gate"] + split["locked"]
+    if not all_origins:
+        return pd.DataFrame()
+    years = range(min(int(o[:4]) for o in all_origins) - 1,
+                  max(int(o[:4]) for o in all_origins) + 2)
+    event_map = hc.build_event_window_map(years=years)
+
+    rows = []
+    for scope_name in ("dev", "gate", "locked"):
+        origin_labels = [_origin_holiday_label(o, event_map) for o in split[scope_name]]
+        for lbl in labels:
+            n = origin_labels.count(lbl)
+            rows.append({"split": scope_name, "label": lbl, "n": n, "min_n": min_n,
+                        "ok": n >= min_n})
+    return pd.DataFrame(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -373,12 +485,20 @@ if __name__ == "__main__":
     ap.add_argument("--tenant", required=True, choices=TENANTS)
     ap.add_argument("--make-split", action="store_true")
     ap.add_argument("--compute-tau", action="store_true")
+    ap.add_argument("--validate-holidays", action="store_true")
+    ap.add_argument("--min-n", type=int, default=5)
     args = ap.parse_args()
 
     if args.make_split:
         s = make_split(args.tenant)
         print(f"[split] {args.tenant}: dev={len(s['dev'])} gate={len(s['gate'])} locked={len(s['locked'])} "
-              f"(preliminary={s['preliminary']})")
+              f"(preliminary={s['preliminary']}, strategy={s.get('strategy')})")
     if args.compute_tau:
         t = compute_tau(args.tenant)
         print(f"[tau] {args.tenant}: tau={t['tau']:.4f} (n_gate={t['n_gate_origins']})")
+    if args.validate_holidays:
+        df = validate_holiday_coverage(args.tenant, min_n=args.min_n)
+        print(df.to_string(index=False))
+        n_fail = int((~df["ok"]).sum()) if not df.empty else 0
+        print(f"\n[validate-holidays] {args.tenant}: {n_fail}/{len(df)} (split,label) "
+              f"kombinasyonu n>={args.min_n} şartını KARŞILAMIYOR.")

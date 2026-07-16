@@ -2,8 +2,8 @@
   "tenant": "GDZ",
   "baseline_col": "ENSEMBLE",
   "horizon": null,
-  "n_gate_origins": 22,
-  "tau": 0.3466153727181253,
-  "computed_at": "2026-07-16T09:11:59.899624+00:00",
+  "n_gate_origins": 10,
+  "tau": 0.6111018375652096,
+  "computed_at": "2026-07-16T15:08:37.641811+00:00",
   "frozen": true
 }

@@ -1,14 +1,14 @@
 {
   "ADM": {
-    "eval_protocol_sha256": "2759b1f05d8f741b6fdfc10a50906ab63dac062a69c2f041e3e1712fb2a57540",
-    "split_sha256": "2d28df869052ccaf1a4e66a195b68b7d506fab480672ccc9b2833d4731705a79",
+    "eval_protocol_sha256": "c3aaeaccad2ac1f728e311b6bb2e648b4b3334f1d5e426d03492889b3d728cef",
+    "split_sha256": "52cf5c6b3c91eef001a7c80fdc12ae168bd1c4e73ddd944776f226d35855683c",
     "split_path": "campaign\\state\\split_adm.json",
-    "locked_at": "2026-07-16T09:11:55.568130+00:00"
+    "locked_at": "2026-07-16T15:07:51.774382+00:00"
   },
   "GDZ": {
-    "eval_protocol_sha256": "2759b1f05d8f741b6fdfc10a50906ab63dac062a69c2f041e3e1712fb2a57540",
-    "split_sha256": "6d544469d51cbbe1bf5b4547b8f3d4b0e13c1955337583c0c92875c774570a79",
+    "eval_protocol_sha256": "c3aaeaccad2ac1f728e311b6bb2e648b4b3334f1d5e426d03492889b3d728cef",
+    "split_sha256": "0ac2554beeb76eb7d2e539ff4a0d6248b3f94193b7a7ee5df0b2ff1286d90178",
     "split_path": "campaign\\state\\split_gdz.json",
-    "locked_at": "2026-07-16T09:11:58.255684+00:00"
+    "locked_at": "2026-07-16T15:07:51.865745+00:00"
   }
 }

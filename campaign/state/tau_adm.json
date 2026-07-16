@@ -2,8 +2,8 @@
   "tenant": "ADM",
   "baseline_col": "ENSEMBLE",
   "horizon": null,
-  "n_gate_origins": 9,
-  "tau": 0.4825201728818093,
-  "computed_at": "2026-07-16T09:11:56.449501+00:00",
+  "n_gate_origins": 21,
+  "tau": 0.7270289941754835,
+  "computed_at": "2026-07-16T15:08:27.981982+00:00",
   "frozen": true
 }

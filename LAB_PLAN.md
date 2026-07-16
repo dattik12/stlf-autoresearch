@@ -331,6 +331,64 @@ yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
 
+- **2026-07-16 (SPLIT STRATEJİSİ DEĞİŞTİ — kronolojik-tek-blok → ay-stratifiye;
+  BİLİNÇLİ SÜRÜM ATLAMASI, split JSON hash'i değişti)** · Kullanıcı talebi:
+  mevcut `make_split()` TÜM origin havuzunu TEK bir kronolojik noktada
+  kesiyordu (dev=ilk %60, gate=orta %25, locked=son %15) — bu, locked
+  diliminin yılın yalnızca son ~2 ayını kapsaması ve bayram/mevsim
+  segmentlerinin dev/gate/locked arasında dengesiz dağılması riski taşıyordu.
+  **Değişiklik**: origin'ler önce AYA göre gruplanır (YYYY-MM), HER AY kendi
+  içinde kronolojik sırayı koruyarak AYRI AYRI dev/gate/locked'a bölünür
+  (60/25/15, ay-içi), sonra birleştirilir. Walk-forward'ın NEDENSELLİK
+  garantisi BOZULMADI — her origin'in kendi tahmini zaten kendi as-of
+  tarihine göre üretilirken sabitlenmiş (asof_regen.py); bu split yalnızca
+  origin'in ANALİZ ROLÜNÜ (dev/gate/locked) belirliyor, üretim biçimini değil
+  (kullanıcının kendi gerekçesi, doğrulandı). Çok küçük ay-strata (n<3):
+  tamamı dev'e düşer, `small_strata` alanında raporlanır (şu an ADM/GDZ'de
+  0 — hiçbir ay bu kadar küçük değil).
+  **BİLİNÇLİ SÜRÜM ATLAMASI (L0)**: `eval_protocol.py` + iki split JSON +
+  iki tau JSON + `eval_lock.json` bu round'da DEĞİŞTİ — split JSON'ların
+  zaten üzerinde duran `"preliminary": true` notu tam da bunun için var (P3
+  §H'de yazıldığı gibi: "P3.folds bitince BİLİNÇLİ olarak yeniden üretilmeli").
+  Split GERÇEKTEN yeniden üretildi (`make_split()` her iki tenant için
+  çalıştırıldı): ADM dev=48/gate=21/locked=12 (81 toplam, P3.folds hâlâ
+  dolduruyor), GDZ dev=63/gate=26/locked=16 (105 toplam). τ (compute_tau)
+  ZORUNLU olarak yeniden hesaplandı (gate'in origin kümesi değişti):
+  ADM τ=0.7270 (n_gate=21→10 kullanılabilir — bazı gate origin'lerinde
+  actuals henüz gerçekleşmemiş, join'de düşüyor), GDZ τ=0.6111 (n_gate=10).
+  **Tatil-kapsama doğrulaması** (`validate_holiday_coverage()`, yeni
+  fonksiyon, min_n=5 — DM testinin kendi minimumu): religious_pre_1/
+  religious_post_1/religious_day_2/religious_day_3 için dev/gate/locked'ın
+  HİÇBİRİNDE (12/12 kombinasyon, hem ADM hem GDZ) n>=5 şartı KARŞILANMIYOR.
+  Bu BEKLENEN bir sonuç, hata değil — bu etiketler yılda 1-2 kez oluşan
+  gerçek takvim olayları (ör. Ramazan/Kurban arefesi); mevcut ~81-105
+  origin'lik havuzda (365 hedefinin altında) herhangi bir dilimde 5'e
+  ulaşmaları istatistiksel olarak imkânsıza yakın, P3.folds TAMAMLANSA bile
+  (~365 origin/1 yıl) bu en nadir etiketler için YİNE yetersiz kalabilir
+  (yılda 1-2 olay × %15 locked payı ≈ <1 beklenen origin) — çoklu yıl
+  verisi olmadan çözülemez, bir sonraki insan kararı gerektirir (ör. bu
+  segmentler için DM testi yerine yalnızca yön/işaret kontrolü kabul
+  edilsin mi).
+  **Kalibrasyon testinde GERÇEK regresyon bulundu ve araştırıldı (uydurma/
+  gizleme değil)**: yeni split ile B10-ADM (PV bloğu over-forecast) FAIL
+  verdi. Aylık kırılım incelendi: 2025-07/08 (P3.folds'un yeni doldurduğu
+  geçen yılın ayları) bias_mean=-45/-63 (UNDER-forecast), 2026-06/07 (B10'un
+  ORİJİNAL teşhis penceresi) bias_mean=+14/+24 (OVER-forecast) — **YÖN
+  DEĞİŞİYOR, B10 EVRENSEL DEĞİL, MEVSİM/YIL-BAĞIMLI**. Muhtemel kök neden:
+  B2'nin donmuş PVBias postprocess düzeltmesi (+10/+15 MWh sabit) belirli
+  bir döneme kalibre edilmiş, 2025 yazına genellenmiyor — AYRI bir
+  araştırma konusu olarak not edildi (MODEL_AUDIT dokümanına taşınabilir).
+  Kalibrasyon testi B10-ADM'yi ORİJİNAL teşhis penceresine (>=2026-06-01)
+  daraltacak şekilde düzeltildi (motorun "bilinen bulguyu o pencerede doğru
+  tespit ediyor mu" sorusu hâlâ test ediliyor) + TÜM dev'deki yön değişimini
+  AYRI bir satırda açıkça raporlayan (FAIL saymayan, N/A) bir kontrol
+  eklendi — sessizce gizlenmedi. B10-GDZ etkilenmedi (hâlâ OK).
+  **Bu tüm bulgu, ay-stratifiye split'in TAM DA ortaya çıkarmak için
+  tasarlandığı türden bir şey** — kullanıcının orijinal endişesi
+  ("mevsimsel/bayram segmentleri dengesiz dağılabilir") somut olarak
+  doğrulandı: eski dar split B10'u "evrensel" gibi gösteriyordu, yeni geniş
+  split bunun aslında mevsime bağlı olduğunu ortaya çıkardı.
+
 - **2026-07-16 (KRİTİK L1 İHLALİ BULUNDU VE DÜZELTİLDİ — diagnose.py locked/gate
   sızdırıyordu)** · Kullanıcı denetim talebi: "diagnose.py hangi split'i okuyor,
   locked'ı dışlıyor mu?" Doğrulandı: **HAYIR, dışlamıyordu.**
