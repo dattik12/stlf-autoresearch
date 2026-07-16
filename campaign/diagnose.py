@@ -72,13 +72,34 @@ def _hour_block(hour: int) -> str:
     return "other"  # 22-23 hicbir blokta degil (scorecard.py ile tutarli acik bosluk)
 
 
+def _dev_only_origins(tenant: str) -> list[Path]:
+    """L1 — KOD-SEVİYESİ garanti: diagnose.py'nin HER modu (sabit pil VE açık
+    uçlu sorgu) bu fonksiyondan geçer, başka hiçbir yoldan REGEN dosyasına
+    erişemez. `ep.discover_origins(tenant)` split'e bakmaksızın TÜM origin'leri
+    döndürür (dev+gate+locked karışık) — bu fonksiyon onu split JSON'un `dev`
+    listesiyle kesişimine indirger. `--scope`/parametre YOK, override edilemez:
+    tek yol split JSON'un kendisini (L0-korumalı, preflight hash'i) değiştirmek,
+    o da zaten agent'ın yazma-yasaklı listesinde (§B-L0).
+
+    BULUNDU (2026-07-16, kullanıcı denetim talebi): bu filtre YOKTU —
+    `load_hourly_dataset()` doğrudan `discover_origins()` çağırıyordu, yani
+    DIAGNOSIS.md (sabit pil) VE `--groupby`/`--correlate` (açık uçlu sorgu)
+    gate+locked veriyi FARKINDA OLMADAN karıştırıyordu — L1'in "locked fold
+    verisi/skorları agent'a HİÇBİR biçimde gösterilmez" kuralının doğrudan
+    ihlaliydi. Bu fonksiyon o boşluğu kapatır."""
+    split = ep.load_split(tenant)
+    dev_dates = set(split["dev"])
+    return [p for p in ep.discover_origins(tenant) if p.stem.split("_")[0] in dev_dates]
+
+
 def load_hourly_dataset(tenant: str) -> pd.DataFrame:
-    """Tüm mevcut origin'leri (REGEN cache) actuals ile birleştirip TEK saatlik
-    tabloya döker; day_type REGEN'den zaten geliyor (compute_calendar_fields'in
-    canlı çıktısı) — burada YENİDEN hesaplanmaz, sadece gruplanır (day_type_group)."""
+    """SADECE DEV split (L1 — bkz. _dev_only_origins). Tüm dev origin'leri
+    (REGEN cache) actuals ile birleştirip TEK saatlik tabloya döker; day_type
+    REGEN'den zaten geliyor (compute_calendar_fields'in canlı çıktısı) —
+    burada YENİDEN hesaplanmaz, sadece gruplanır (day_type_group)."""
     actuals = ep._load_actuals(tenant)
     frames = []
-    for p in ep.discover_origins(tenant):
+    for p in _dev_only_origins(tenant):
         df = pd.read_parquet(p)
         df["Datetime"] = pd.to_datetime(df["Datetime"])
 
@@ -106,6 +127,23 @@ def load_hourly_dataset(tenant: str) -> pd.DataFrame:
         return pd.DataFrame()
     full = pd.concat(frames, ignore_index=True)
     full = full.merge(actuals, on="Datetime", how="inner")
+
+    # İKİNCİ KATMAN (L1, defense-in-depth): origin-dosyası filtresi (yukarıda,
+    # _dev_only_origins) SADECE hangi RUN'ların okunduğunu garanti eder — ama
+    # her origin'in 48h teslim penceresi doğası gereği takvim gününe taşar
+    # (T+2 origin'i genelde bir sonraki günün saat 00:00'ına kadar sürer).
+    # Dev'in SON origin'i böylece gate'in İLK gününe 1 saatlik "sızıyor"
+    # (2026-07-16 L1 kapsam testinde ölçüldü: GDZ'de 2026-06-06'nın 1 saati —
+    # LOCKED'a hiç sızmıyor, sadece GATE'e ve tek saat; farklı bir origin'in
+    # kendi tahmini DEĞİL, dev origin'inin kendi penceresinin doğal ucu). Yine
+    # de şüphede daha sıkı korumak ilkesiyle (bu projede L1/L1-benzeri
+    # korumalarda tutarlı uygulanan yaklaşım) satır bazında da kesin filtre
+    # uygulanır — sonuçta HİÇBİR satırın takvim tarihi gate/locked'ta OLAMAZ,
+    # sadece "hangi dosya okundu" değil "hangi satır kaldı" seviyesinde garanti.
+    _split = ep.load_split(tenant)
+    _excluded_dates = set(_split["gate"]) | set(_split["locked"])
+    if _excluded_dates:
+        full = full[~full["Datetime"].dt.strftime("%Y-%m-%d").isin(_excluded_dates)]
 
     full["hour"] = full["Datetime"].dt.hour
     full["hour_block"] = full["hour"].map(_hour_block)
@@ -411,6 +449,12 @@ def _write_diagnosis_md(out_path, tenant, model, df, findings, continuous, acf, 
     lines.append(f"> Otomatik üretildi: `campaign/diagnose.py --target {tenant} {model}` "
                  f"({datetime.now(timezone.utc).isoformat()}). LAB_PLAN.md §P4.")
     lines.append("")
+    lines.append("> **KAPSAM (L1)**: Bu rapor YALNIZCA **dev split** (~%60) üzerinde "
+                 "üretilmiştir — gate ve **locked hiçbir biçimde dahil edilmemiştir** "
+                 "(kod-seviyesi garanti: `diagnose.py::_dev_only_origins`, override "
+                 "edilemez). Aşağıdaki tüm sayılar (segment MAPE, bias, SHAP-dışı "
+                 "her şey) yalnızca dev origin'lerinden gelir.")
+    lines.append("")
     lines.append("## A) MAKİNE-ÜRETİMİ SAYISAL BULGULAR (agent DEĞİŞTİRMEZ)")
     lines.append("")
     lines.append(f"Toplam gözlem: {len(df.dropna(subset=[f'{model}_pred', 'y_actual']))} saat "
@@ -495,6 +539,67 @@ def open_query_correlate(tenant: str, model: str, column: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# L1 kapsam testi — "gerçekten filtrelendi mi, yoksa görünmüyor ama hâlâ
+# hesaplamaya mı karışıyor" sorusunu netleştirir (2026-07-16, kullanıcı denetim
+# talebi). İki iddiayı AYRI AYRI kanıtlar:
+#   (1) locked/gate origin'lerin tarihleri load_hourly_dataset() çıktısında HİÇ
+#       görünmüyor (varlık testi).
+#   (2) locked/gate'i DAHİL etmiş olsaydık sonuç (global_mape) FARKLI çıkardı —
+#       yani dışlama sonucu gerçekten DEĞİŞTİRİYOR, kozmetik bir etiket
+#       gizleme değil (etki testi — asıl kritik olan bu, çünkü "görünmüyor"
+#       tek başına "hesaba katılmıyor" ispatı değildir).
+# ---------------------------------------------------------------------------
+
+def _selftest_l1_scope() -> bool:
+    print("-" * 60)
+    print("L1 KAPSAM TESTİ (dev-only filtre gerçekten etkili mi?)")
+    print("-" * 60)
+    all_ok = True
+    for tenant in ("ADM", "GDZ"):
+        split = ep.load_split(tenant)
+        locked_dates = set(split["locked"])
+        gate_dates = set(split["gate"])
+        if not locked_dates:
+            print(f"[{tenant}] locked boş, test atlandı.")
+            continue
+
+        # (1) varlık testi — locked tarihleri DIŞARIDA mı?
+        df_dev_only = load_hourly_dataset(tenant)
+        present_dates = set(df_dev_only["Datetime"].dt.strftime("%Y-%m-%d"))
+        leaked = (locked_dates | gate_dates) & present_dates
+        presence_ok = len(leaked) == 0
+        print(f"[{tenant}] varlık testi: locked+gate tarihlerinden "
+              f"{len(leaked)}/{len(locked_dates | gate_dates)} sızdı -> "
+              f"{'OK' if presence_ok else 'FAIL — SIZINTI: ' + str(leaked)}")
+        all_ok &= presence_ok
+
+        # (2) etki testi — TÜM origin'leri (dev+gate+locked, filtresiz) okuyup
+        # global_mape'in GERÇEKTEN değiştiğini kanıtla (yalnızca bu test dosyası
+        # içinde, ep.discover_origins() DOĞRUDAN çağrılır — production kodu
+        # HİÇBİR YERDE bunu yapmaz, bkz. _dev_only_origins docstring'i).
+        actuals = ep._load_actuals(tenant)
+        frames = []
+        for p in ep.discover_origins(tenant):
+            fold = ep.load_origin_fold(tenant, p, actuals)
+            if fold is not None:
+                frames.append(fold)
+        model_col = "XGB_pred"
+        if frames and model_col in pd.concat(frames, ignore_index=True).columns:
+            df_all = pd.concat(frames, ignore_index=True)
+            valid_all = df_all.dropna(subset=[model_col, "y_actual"])
+            valid_dev = df_dev_only.dropna(subset=[model_col, "y_actual"]) if model_col in df_dev_only.columns else pd.DataFrame()
+            if not valid_all.empty and not valid_dev.empty:
+                mape_all = _mape(valid_all["y_actual"].to_numpy(), valid_all[model_col].to_numpy())
+                mape_dev = _mape(valid_dev["y_actual"].to_numpy(), valid_dev[model_col].to_numpy())
+                effect_ok = abs(mape_all - mape_dev) > 1e-9
+                print(f"[{tenant}] etki testi: global_MAPE(tüm origin)={mape_all:.4f} vs "
+                      f"global_MAPE(dev-only)={mape_dev:.4f} -> "
+                      f"{'OK (gerçekten farklı, dışlama etkili)' if effect_ok else 'FAIL — AYNI, dışlama hesaba etki etmiyor'}")
+                all_ok &= effect_ok
+    return all_ok
+
+
+# ---------------------------------------------------------------------------
 # kalibrasyon testi — bilinen audit bulguları (B10/B12/B6/B8) DIAGNOSIS'te
 # GÖRÜNMÜYORSA motor eksiktir.
 # ---------------------------------------------------------------------------
@@ -504,6 +609,10 @@ def run_calibration_test() -> bool:
     print("KALIBRASYON TESTI (audit §G: B10/B12/B6/B8)")
     print("=" * 60)
     all_ok = True
+
+    l1_ok = _selftest_l1_scope()
+    print()
+    all_ok &= l1_ok
 
     # B10: ADM oglen/PV blogu OVER-forecast (bias pozitif = pred > actual).
     # NOT: FINAL_pred (postprocess SONRASI, musteriye teslim edilen deger)

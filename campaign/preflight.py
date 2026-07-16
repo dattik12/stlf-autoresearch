@@ -69,6 +69,7 @@ L0_PROTECTED = [
     "promote.py",     # hakem (P6) — agent kendi kabul kapılarını gevşetemez
     "evaluate.py",    # ölçüm zinciri (P6) — MAPE formülü/baseline mantığı kendi lehine oynatılamaz
     "apply_and_check.py",  # L3 fast-fail + L0/kapsam kontrolü — kurcalanırsa kendi korumasını delik deşik eder
+    "diagnose.py",    # L1 dev-only filtresi burada (_dev_only_origins) — kurcalanırsa locked/gate sızar (2026-07-16 denetimi)
     "state/split_adm.json",
     "state/split_gdz.json",
     "state/tau_adm.json",

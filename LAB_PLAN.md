@@ -331,6 +331,58 @@ yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
 
+- **2026-07-16 (KRİTİK L1 İHLALİ BULUNDU VE DÜZELTİLDİ — diagnose.py locked/gate
+  sızdırıyordu)** · Kullanıcı denetim talebi: "diagnose.py hangi split'i okuyor,
+  locked'ı dışlıyor mu?" Doğrulandı: **HAYIR, dışlamıyordu.**
+  `load_hourly_dataset()` — hem sabit pil (mod A, `run_fixed_battery` →
+  `DIAGNOSIS.md`) hem açık uçlu sorgu (mod B, `--groupby`/`--correlate`) bu TEK
+  fonksiyondan geçiyor — doğrudan `ep.discover_origins(tenant)` çağırıyordu:
+  split'e HİÇ bakmadan TÜM origin'leri (dev+gate+locked karışık) okuyup
+  segment/bias/korelasyon hesaplıyordu. Bu, §B-L1'in "locked fold verisi/
+  skorları kampanya agent'ına HİÇBİR biçimde gösterilmez" kuralının DOĞRUDAN
+  ihlaliydi — P4'ten (bu oturumun erken saatlerinde) beri, ve P3.folds'un
+  fold sayısını büyütmesiyle etki alanı da büyüyordu.
+  **SHAP ayrı incelendi, İHLAL DEĞİL**: `compute_segment_shap` REGEN cache'e
+  hiç dokunmuyor — `split_train_predict()`'in döndürdüğü `train_idx` (hedef
+  değeri BİLİNEN tüm satırlar, split kavramından bağımsız) üzerinde taze bir
+  model fit'i yapıp feature-importance üretiyor; hiçbir origin'in MAPE/
+  residual'ını açığa çıkarmıyor, dolayısıyla dev/gate/locked ayrımı ona
+  UYGULANMIYOR (doğru davranış, değiştirilmedi).
+  **Düzeltme — iki katmanlı, kod-seviyesi (dokümantasyon/konvansiyon DEĞİL)**:
+  (1) `_dev_only_origins(tenant)` — `load_hourly_dataset()`'in TEK giriş noktası,
+  split JSON'un `dev` listesiyle REGEN dosya adlarını kesiştirir, `--scope`
+  gibi override edilebilir bir parametre YOK. (2) Satır-bazlı ikinci katman
+  (defense-in-depth): bir origin'in 48h teslim penceresi doğası gereği takvim
+  gününe taşıyor (T+2 origin'i ertesi günün 00:00'ına kadar sürüyor) — test
+  bunu YAKALADI: GDZ'de dev'in son origin'i gate'in ilk gününe 1 SAAT
+  "sızıyordu" (farklı bir origin'in kendi tahmini DEĞİL, dev origin'inin kendi
+  penceresinin doğal ucu — **LOCKED'a sızma SIFIRDI**, sadece GATE'e ve tek
+  saat). Yine de şüphede daha sıkı koruma ilkesiyle satır bazında da takvim-
+  tarihi filtresi eklendi — artık hiçbir satırın tarihi gate/locked'ta olamaz.
+  **Test (kullanıcının istediği "gerçekten filtrelendi mi yoksa hesaba mı
+  karışıyor" ayrımı)**: `_selftest_l1_scope()` yazılıp `--calibration-test`'e
+  bağlandı, iki ayrı iddia kanıtlanıyor — (a) varlık testi: locked+gate
+  tarihlerinden 0/15 (ADM) ve 0/36 (GDZ) sızdı; (b) etki testi: tüm-origin
+  global_MAPE (ADM 5.09, GDZ 3.41) dev-only'den (ADM 5.66, GDZ 5.85) GERÇEKTEN
+  farklı çıktı — yani dışlama sonucu ÖLÇÜLEBİLİR şekilde değiştiriyor, kozmetik
+  bir etiket gizleme değil. B10 kalibrasyon testi (ADM+GDZ) dev-only kısıtla
+  da GEÇTİ — regresyon yok. `DIAGNOSIS.md` şablonuna "KAPSAM (L1)" üst notu
+  eklendi. `program.md`'ye netleştirme eklendi: round-içi otomatik teşhis
+  (mod A+B ikisi de) dev-only, kampanya-dışı manuel audit (B10/B12/B13 tarzı)
+  bu kısıttan ayrı ve serbest. `diagnose.py` artık `preflight.py`'nin L0
+  listesinde (14. dosya) — kurcalanırsa round geçersiz sayılır.
+  **Kendi hatam (şeffaf kayıt)**: düzeltmeleri ilk kez uygularken bir
+  temizlik komutunda (`git checkout -- campaign/diagnose.py`, L0-testi için
+  eklenmiş geçici bir "# test" satırını geri almak amacıyla) `git status`
+  kontrol etmeden çalıştırdım — bu, henüz commit'lenmemiş TÜM L1
+  düzeltmelerini sildi (kendi güvenlik protokolümün "checkout öncesi git
+  status" kuralını ihlal ederek). Fark edilir edilmez tüm düzeltmeler
+  (fonksiyon + satır filtresi + DIAGNOSIS notu + selftest) TAM OLARAK
+  yeniden uygulandı ve testler tekrar GEÇTİ — kayıp veri/iş olmadı, sadece
+  zaman kaybı. Ders: gitignore'lanmamış/commit'lenmemiş dosyalarda ASLA
+  checkout/reset kullanma, `git status` her zaman önce.
+
+
 - **2026-07-16 (P3.folds başlatıldı + P8 kısmi — dashboard.py)** · Kullanıcı
   "8 model için de MAPE skorunu takip etmek istiyorum, ilerledikçe grafikler...
   full gözlemlenebilir olsun" dedi. Önce **P3.folds** başlatıldı: ADM

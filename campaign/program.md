@@ -64,6 +64,7 @@ tabloyu gözle toplayıp yorumlamak YASAKTIR. Sayısal her iddian bir script
 - `campaign/promote.py` — hakem: Ladder-gate+BH-FDR+L7 (P6)
 - `campaign/evaluate.py` — ölçüm zinciri: MAPE/baseline karşılaştırma (P6)
 - `campaign/apply_and_check.py` — L3 fast-fail + kapsam kontrolü (P6)
+- `campaign/diagnose.py` — L1 dev-only filtresi burada (kurcalanırsa locked/gate sızar)
 - `campaign/state/split_adm.json`, `campaign/state/split_gdz.json` — dilim tanımları
 - `campaign/state/tau_adm.json`, `campaign/state/tau_gdz.json` — donmuş eşikler
 - `campaign/state/eval_lock.json` — kilit manifesti
@@ -85,6 +86,23 @@ hakem bakışı** (sayaç `judge_view_ledger.json`'da; 6. çağrı `BUDGET_ASILD
 Bu bir güven meselesi değil, istatistik meselesidir: locked'a defalarca bakıp ona
 göre hipotez seçmek, locked'ı bir dev seti haline getirir ve kampanyanın nihai
 raporunu anlamsızlaştırır.
+
+**Round-içi otomatik teşhis (`diagnose.py`, sabit pil VE açık-uçlu sorgu
+`--groupby`/`--correlate`, ikisi de) YALNIZCA dev split üzerinde çalışır.**
+Locked'a (ve gate'e) `diagnose.py` seviyesinde de erişim yoktur — bu L1'in
+**kod-seviyesi garantisidir** (`diagnose.py::_dev_only_origins` + satır-bazlı
+takvim-tarihi filtresi), yalnızca bir prompt kısıtı/konvansiyon DEĞİLDİR;
+override edilecek bir `--scope` parametresi yoktur, hiçbir çağrı biçimi
+locked/gate'e erişemez. (2026-07-16 denetiminde bu garanti YOKTU —
+`load_hourly_dataset()` split'e bakmaksızın tüm origin'leri okuyordu; bulunup
+düzeltildi, bkz. LAB_PLAN §H.) **Kampanya-öncesi tek seferlik genel audit**
+(ör. B10/B12/B13 tarzı, bu projenin kendi geçmiş bulguları) bu kısıttan
+AYRIDIR ve tüm veriye (dev+gate+locked) bakabilir — ayrım şudur: **kampanya
+round'una otomatik giren her şey dev-only, kampanya dışı manuel audit
+serbesttir.** SHAP (`compute_segment_shap`) bu kısıttan muaf — REGEN cache'e
+hiç dokunmaz, modelin kendi (split kavramından bağımsız) eğitim penceresinde
+taze bir fit yapıp feature-importance üretir, hiçbir origin'in MAPE/residual'ını
+açığa çıkarmaz.
 
 ### 2.3 DOKUNABİLECEĞİN
 - Tenant kodu: `adm live/`, `gdz talep/` altındaki **lab kopyaları** — ama yalnızca
