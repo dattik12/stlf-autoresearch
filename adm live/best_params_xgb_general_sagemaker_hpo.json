@@ -1,0 +1,13 @@
+{
+  "n_estimators": 320,
+  "learning_rate": 0.07,
+  "max_depth": 6,
+  "subsample": 0.6,
+  "colsample_bytree": 0.5,
+  "min_child_weight": 30,
+  "reg_alpha": 50.0,
+  "reg_lambda": 30.0,
+  "objective": "reg:squarederror",
+  "tree_method": "hist",
+  "n_jobs": -1
+}

@@ -1,0 +1,376 @@
+# STLF-LAB — Model Geliştirme Kampanya Sistemi (yaşayan plan, v1)
+
+> **Bu doküman bir AI agent'ın sıfır bağlamla devralıp işletebileceği şekilde yazılmıştır.**
+> Tek doğruluk kaynağı budur (lab için). Onay: 2026-07-15 (kullanıcı, laptop 1 oturumu).
+> Köken: MODEL_AUDIT_VE_OPTIMIZASYON_PLANI_2026-07-13.md'nin F1.B/F2 hattı bu sisteme
+> devredildi — o doküman CANLI taraf için geçerliliğini korur (K0/K1 governance).
+
+---
+
+## §A — AGENT PROTOKOLÜ
+
+1. §C Durum Panosu'ndan durumu `HAZIR` olan en öncelikli fazı seç, §P spesifikasyonunu uygula.
+2. Her faz bitişinde §C'yi güncelle + §H'ye tarihli satır ekle (append-only).
+3. **Kampanya round'ları başladığında** (P6 sonrası) agent'ın uyacağı anayasa
+   `campaign/program.md`'dir — o dosya bu planın P5 fazında doğar.
+4. Laptop 2'de konsol kodlaması cp1254 — her Python koşusunda `PYTHONUTF8=1` şart
+   (setx ile kalıcılaştır). Uzun koşularda çıktı DOSYAYA yönlendirilir.
+5. Canlı OneDrive repolarına ve `%LOCALAPPDATA%\{adm,gdz}_live_logs`'a ASLA yazma —
+   lab tamamen izole (`C:\dev\stlf-lab`). Terfi yolu §P7'dir, kestirme yok.
+
+## §B — DEĞİŞMEZ KURALLAR
+
+- **L0 — Eval kilidi**: `campaign/eval_protocol.py`, split JSON'ları ve veri pipeline
+  dosyaları kampanya agent'ının YAZMA-YASAKLI listesindedir. Her round başında hash
+  kontrolü; hash değiştiyse round GEÇERSİZ.
+- **L1 — Locked holdout izolasyonu (Hakem deseni)**: locked fold verisi/skorları
+  kampanya agent'ına HİÇBİR biçimde gösterilmez. Değerlendirme ayrı "Hakem script"
+  (`campaign/judge.py`) tarafından yapılır; agent'a yalnızca `GEÇTİ/KALDI` döner —
+  kesin MAPE bile verilmez. Kampanya başına maks 5 hakem bakışı (sayaç ledger'da).
+- **L2 — Atomiklik**: 1 hipotez = 1 değişiklik. Çoklu değişiklik içeren diff reddedilir.
+- **L3 — Fast-fail**: diff sandbox'a uygulandıktan sonra, fold koşusundan ÖNCE
+  `python -m py_compile <değişen dosyalar>` + hedef modülün import smoke'u. Hata →
+  compute harcamadan agent'a "SyntaxError/ImportError" geri bildirimi.
+- **L4 — Senkron koşucu**: kampanya motoru v1'de TEK-THREAD (DuckDB tek-yazıcı).
+  Paralellik ancak ledger yazımı kuyruklandıktan sonra düşünülür.
+- **L5 — Chronos compute politikası**: Chronos retrain/inference AĞIR (CUDA'da bile).
+  GBDT tek-model kampanyalarında Chronos HİÇ KOŞULMAZ (fold koşusu yalnızca hedef
+  modeli eğitir). Chronos'un kendi kampanyası: düşürülmüş rung bütçeleri
+  (rung0 ~8-10 fold, rung1 ~40) + öncelik replay-ucuz deneylere (covariate seti,
+  context length, quantile seçimi loglanmış çıktılar üzerinden).
+- **L6 — SHAP bütçesi**: TreeSHAP interventional modda background = K-Means/rastgele
+  100-200 satırlık temsilci örneklem; asla tam eğitim seti değil.
+- **L7 — Basitlik kriteri**: kabul = ΔMAPE > τ **VE** karmaşıklık bütçesi içinde
+  (diff ≤ ~50 satır, feature sayısı net artışı ≤ +3; sınırlar program.md'de).
+- **L8 — Canlıya sızıntı yok**: lab'daki hiçbir değişiklik OneDrive/canlı repoya
+  otomatik akmaz. Terfi = insan onayı + manuel port + 14g shadow (§P7).
+- **L9 — LLM API çağrısı YOK; kampanyanın beyni Claude Code oturumudur** (Karpathy
+  autoresearch deseni: agent repo'ya işaret edilir, program.md anayasadır, agent
+  döngüyü kendisi işletir). Python script'leri DETERMİNİSTİK araçlar ve HAKEMLERDİR:
+  agent hipotez önerir/yorumlar ama iyileşme kararını KENDİSİ VEREMEZ —
+  `promote.py` DM+BH-FDR+gate koşullarını içeride kontrol eder, geçmeyeni REDDEDER
+  (agent'ın "bence iyileşti" demesi geçersizdir). Metrik hesabı asla agent'ın kafasından
+  çıkmaz, her zaman script çıktısından okunur.
+- **L10 — Durum diskte yaşar, her round taze oturumla devralınabilir**: ledger +
+  DIAGNOSIS.md + registry + git geçmişi tam durumdur. Kampanya `/loop` (veya elle
+  tekrarlanan oturumlar) ile sürülür; oturum kopması veri kaybetmez. Her hipotez
+  denemesi ayrı git commit'idir — kabul edilmeyen `git reset` ile geri alınır
+  (autoresearch'ün keep/discard deseni).
+- **L11 — Kampanyalar arası SIRALI, asla paralel LLM-agent değil**: 8 kombinasyon
+  (ADM/GDZ × XGB/LGBM/CAT/Chronos) bir öncelik kuyruğunda TEK TEK işlenir (bkz. §P6.0).
+  Gerekçe: DuckDB tek-yazıcı (L4) 8 eşzamanlı yazıcıda kilitlenir; GBDT (CPU) + Chronos
+  (GPU) aynı anda 8 kombinasyon koşarsa laptop kilitlenir; ayrı subagent'lar her biri
+  MODEL_CARD+DIAGNOSIS+ledger digest'i sıfırdan okur (gereksiz context tekrarı) ve
+  oturum/rate limitini hızlı tüketir (2026-07-15'te 2 paralel Explore subagent'ı bile
+  session-limit'e takıldı — somut kanıt).
+- **L12 — Round-içi fold-evaluation'lar sınırlı OS-process paralelliği kullanabilir**:
+  bu LLM turu DEĞİL, saf compute — `evaluate.py --workers N`. GBDT kampanyası N≈3-4,
+  Chronos kampanyası N=1 (VRAM paylaşmaya değmez). Ledger yazımı yine tek-seferde,
+  round sonunda toplu işlenir (L4 korunur).
+- **L13 — Kampanya protokolü ARAÇ-BAĞIMSIZ yazılır**: `program.md` ve round akışı
+  (§P6) Claude-özel bir mekanizmaya (Task/Agent tool, `/loop` skill) MANTIKSAL olarak
+  bağımlı olamaz — bunlar sadece opsiyonel sürücülerdir. Protokol düz shell/script
+  çağrısı + dosya okuma-yazma dizilimidir; herhangi bir coding agent (Claude Code,
+  OpenCode, Cursor, elle) aynı adımları izleyebilmeli (Karpathy'nin kendi çerçevesi de
+  "Claude Code, Codex, or any equivalent" der). Model/agent seçimi de genel kural
+  olarak yazılır: rutin round'lar için elde olan ucuz/hızlı modeli, periyodik
+  kampanya-retrospektifi için (her ~20-30 round'da bir / kampanya biterken — ledger'ın
+  tamamına bakıp "gerçekten sinyal mi gürültü mü" değerlendirmesi) elde olan EN GÜÇLÜ
+  modeli kullan; marka program.md'de sabitlenmez.
+- **L14 — Yeni paket kurulumu YASAK** (Karpathy autoresearch'ün "no new package installs"
+  kısıtı, aynen alındı). Ortam zaten 500+ paketle ağır (requirements.txt); kampanya
+  ortasında yeni bağımlılık eklemek reprodüksiyonu bozar ve L3 fast-fail'i anlamsız kılar.
+  Zaten kurulu paketlerin (scipy/statsmodels/sklearn vb.) kullanılmamış fonksiyonlarını
+  keşfetmek serbest — kısıt yalnızca YENİ paket kurulumunadır.
+- **L15 — Model ailesi kampanya boyunca SABİT**: bir kampanya (ör. "GDZ-XGB") sadece
+  o model ailesini optimize eder — ortasında "bunun yerine LSTM/Prophet deneyelim"
+  önerilemez. Yeni bir model adayı (5. model) ayrı, açıkça onaylanmış bir kampanya
+  türüdür ve MODEL_AUDIT_VE_OPTIMIZASYON_PLANI'nın kendi kuralına tabidir (F2+F3
+  bitmeden açılmaz, mevcut 4'lünün OOF'una marjinal katkı kanıtlamadan devreye girmez).
+- **L16 — Teşhis mekanik segment-taramasıyla SINIRLI KALMAZ; domain-akıl yürütme
+  zorunludur**: `diagnose.py`'nin ürettiği sayısal segment tablosu BAŞLANGIÇ noktasıdır,
+  son durak değil. `program.md`, agent'a her round'da şu tarz soruları SORMASINI emreder
+  (DIAGNOSIS.md'nin "araştırma-gerekir" bölümüyle birlikte): "model pik-sıcaklık
+  saatlerini mi kaçırıyor (yük-sıcaklık ilişkisi feature'da doğru temsil ediliyor mu)?",
+  "bu segmentte sistematik mi (bias) yoksa rastgele mi (varyans) sapıyor?", "4 modelin
+  hepsi aynı yöne mi sapıyor (ortak eksik sinyal) yoksa dağılıyor mu (ensemble sorunu)?",
+  "bu örüntüyü modelin GÖREBİLECEĞİ bir feature var mı, yoksa bilgi eksik mi?". Amaç:
+  agent'ı "segment kötü → rastgele feature ekle" mekanikliğinden çıkarıp gerçek kök-neden
+  hipotezine yönlendirmek — F0.2 encoding audit'inin (bu projede bugün yapılan, gerçek
+  buglar bulan) manuel teşhis tarzının kampanyaya gömülü, tekrarlanan versiyonu.
+
+## §C — DURUM PANOSU
+
+| Faz | İçerik | Durum | Not |
+|---|---|---|---|
+| P0 | Lab kurulumu (bootstrap_lab.py) | HAZIR | laptop 2'de çalıştırılacak |
+| P0.smoke | 2 tenant × 1 gün walkforward smoke | BEKLİYOR | P0 sonrası ilk iş |
+| P1 | v0.1 model registry (8 × MODEL_CARD) | BEKLİYOR | `campaign/build_registry.py` |
+| P2 | Loglama yükseltmesi + eksik-log audit | BEKLİYOR | training_meta.json sidecar, Chronos quantiles |
+| P3 | Eval protokolü (split/DM/Ladder/Judge) | BEKLİYOR | planın kalbi; L0/L1 burada doğar |
+| P3.folds | Fold envanteri üretimi (gece koşuları) | BEKLİYOR | ~365/tenant hedef; GDZ 88 REGEN cache'te |
+| P4 | Diagnostic motoru → DIAGNOSIS.md | BEKLİYOR | priority skoru + SHAP (L6) |
+| P5 | Ledger + program.md | BEKLİYOR | 7 hipotez kategorisi, removal zorunlu |
+| P6.0 | Sıralama/eşzamanlılık politikası + `preflight.py` lock | TAMAM | `campaign/.active_campaign` kilidi — bkz. §H 2026-07-16 |
+| P6 | Kampanya koşucusu + kuru-koşu | BEKLİYOR | successive halving η=3; L3/L4/L5 |
+| P6.c1 | İlk gerçek kampanya: GDZ-XGB veya GDZ-LGBM | BEKLİYOR | hiç HPO görmedi — en yüksek kazanç |
+| P7 | Terfi yolu + rolling holdout düzeni | BEKLİYOR | K0 canlı governance'a bağlanır |
+
+## §P — FAZ SPESİFİKASYONLARI (özet — ayrıntı gerektiren fazlar kendi md'sini doğurur)
+
+### P0 — Lab kurulumu
+`stlf-lab-bootstrap/bootstrap_lab.py` (OneDrive'da hazır) laptop 2'de çalıştırılır.
+Yaptıkları: kod+veri kopyası (orijinal klasör adları korunur — GDZ, `../adm live/src`'ye
+göreli erişir), REGEN fold-cache kopyası, 3 yama (DELIVERY_ROOT→lab/delivery,
+iki LOG_ROOT→lab/_logs), git init, iskelet. Sonra: `setx PYTHONUTF8 1`, iki tenant'ta
+1'er günlük smoke (`backtest_walkforward*.py --start <dün-3> --end <dün-3> --force`),
+"Basarili: 1 | Hata: 0" görülmeden P1'e geçilmez.
+
+### P1 — v0.1 registry
+`campaign/build_registry.py` → `models_registry/{adm,gdz}/{xgboost,lgbm,cat,chronos}/v0.1/`
+- `params.json`: ETKİN hiperparametreler. ADM: 6 sagemaker JSON + manager fallback
+  merge'ü (`src/model_manager.py:67` deseni); GDZ: `live/pipeline/04_predict_48h.py:62`
+  (XGB), `src/gbdt_backtest.py:58` (LGB), `src/catboost_backtest.py:34` (CAT).
+- `training_regime.json`: MAX_TRAIN_SIZE, recency halflife, early-stopping, weekend-split,
+  refit, objective — config sabitlerinden otomatik.
+- `feature_list.txt`: tenant feature matrisinden kolon+dtype dump; Chronos covariate'leri ayrı.
+- `MODEL_CARD.md`: kimlik + eğitim düzeni + BİLİNEN ZAYIFLIKLAR (audit §G'den o modele
+  düşenler: B5 GDZ HPO'suz, B6 loss/metrik uyumsuzluğu, B8 feature asimetrisi...) +
+  açık sorular. Kampanya prompt'unun statik bağlamı.
+- Registry script üretir, elle yazılmaz; v0.2+ kampanya kazanımlarıyla doğar.
+
+### P2 — Loglama yükseltmesi
+Fold koşusu başına model başına `training_meta.json`: best_iteration, train window,
+n_samples, sample-weight özeti, feature list hash, fit süresi, kütüphane sürümleri.
+Chronos: TÜM quantile çıktıları parquet'e + fallback bayrağı. Uygulama lab kopyasında
+`_predict_recursive`/`train_and_predict_gbdt` seviyesinde SARMALAYICI ile (canlı diff'i
+minimum). İlk adım: forecast_log/REGEN şemalarının "kampanya analiz ihtiyaçları"na karşı
+eksik-log audit'i (tablo: ihtiyaç → mevcut mu → hangi dosya).
+
+### P3 — Eval protokolü
+`campaign/eval_protocol.py` + `campaign/judge.py`:
+- Fold envanteri: hedef ~365 origin/tenant; üretim gece koşularıyla (P3.folds, kampanyadan
+  bağımsız ilerler). GDZ 88 REGEN hazır; kalan pencere + ADM sıfırdan.
+- Split (kronolojik): dev ~%60 / gate ~%25 / locked ~%15; tanım tek JSON, üretim sonrası
+  READ-ONLY (L0). Locked fold LİSTESİ bile agent prompt'una girmez (L1).
+- DM testi: paired Diebold-Mariano, HAC (Newey-West) varyans. Naif t-test yasak.
+- Ladder gate: gate sonucu yalnız önceki en-iyiyi τ'dan fazla geçince açıklanır;
+  τ = blok-bootstrap SE (komşu-gün korelasyonlu) — kampanya başında hesaplanır, donar.
+- Judge (L1): locked değerlendirme ayrı süreç; çıktı sadece GEÇTİ/KALDI; bakış sayacı.
+
+### P4 — Diagnostic motoru
+`campaign/diagnose.py` iki modda çalışır — SABİT pil (her round otomatik) + AÇIK UÇLU
+sorgu (agent istediğinde, istediği kolonla):
+
+**A) Sabit pil (`diagnose.py --target <t> <m>`, ucuz, her round otomatik) →
+model başına `DIAGNOSIS.md`:**
+- Priority = segment_hacmi × (segment_MAPE − global_MAPE); segmentler scorecard
+  HOUR_BLOCKS (night 0-6/morning 6-10/pv 10-17/evening 17-22) × DAY_TYPE_GROUPS
+  (mevcut gruplama reuse) × **day_of_week (0-6)** × **is_day_after_holiday/weekend**
+  (B10'un "12 Temmuz" geçiş-günü bulgusunun genelleştirilmiş hali — `DAY_TYPE_GROUPS`
+  tüm hafta içini TEK grupta topladığı için Pazartesi-özel sorunlar bu ek eksen
+  OLMADAN görünmez kalırdı, 2026-07-16'da tespit edildi).
+- **Sürekli-değişken kontrolü** (sadece kategorik kesitlerle sınırlı kalmamak için):
+  residual'ın SICAKLIK (ve varsa GHI/nem/rüzgar — tenant'ta mevcut hangi hava
+  değişkeni varsa) ile ilişkisi bucket'lanmış MAPE + korelasyon olarak HER round
+  otomatik hesaplanır (ör. sıcaklık 5'li bucket'larda MAPE eğrisi — "pik-sıcaklık
+  saatlerini kaçırmış mı" sorusunun genel/parametrik hali, tek bir sabit "peak-hour"
+  tanımına bağlı değil). Bu, F0.2 audit'indeki saat-konvansiyonu kontrolüyle aynı aile.
+- Hücre başına: bias yön/büyüklük (sistematik-vs-varyans), 4-model disagreement,
+  residual ACF, segment-conditional SHAP (`experiments/cv365_shap.py`'nin düzeltilmiş
+  `_shap_for_hybrid`'i taşınır; L6 background örneklemesi).
+
+**B) Açık uçlu sorgu (`diagnose.py --target <t> <m> --groupby <kolon1,kolon2,...>` /
+`--correlate <kolon>`) — agent'ın KENDİSİ çağırır:**
+Sabit pil bir BAŞLANGIÇ noktasıdır, TAVAN değildir. Feature matrisindeki HERHANGİ bir
+kolona (istasyon-bazlı sıcaklık, GHI, rüzgar, lag'ler, takvim bayrakları, ANY numeric/
+categorical column) göre kesit alma veya residual-korelasyon hesaplama aracı agent'a
+her zaman açıktır — "bu segment kötü, acaba X kolonuyla mı ilişkili" hipotezini agent
+kurup DOĞRUDAN sorgulayabilir, önceden tanımlanmış bir liste ile SINIRLI değildir.
+Sonuç yine deterministik script çıktısıdır (L9 — agent kendi kafasından sayı üretmez),
+sadece HANGİ kesitin alınacağını agent seçer. `program.md` bunu L16'nın somut aracı
+olarak tanımlar: "elindeki sabit pil yetmiyorsa, `--groupby`/`--correlate` ile kendi
+hipotezini doğrudan test et, DIAGNOSIS.md'nin dışına çıkmaktan çekinme."
+- Her bulgu (A veya B'den): gözlem + kök-neden adayları + işaret ettiği hipotez
+  kategorisi. Sayısal kanıtsız cümle YASAK; "araştırma gerekir" ayrı bölüm
+  (web-araştırma tetikleyicisi, L16 ile birlikte okunur).
+- **Kalibrasyon testi (motorun kendi doğrulaması)**: bilinen kusurlar DIAGNOSIS'te
+  görünmüyorsa motor eksiktir. Test seti = audit §G bulguları: B10 (ADM öğlen/PV bloğu
+  over-forecast, GDZ gece/akşam under-forecast — HOUR_BLOCK ekseni bunu yakalamalı),
+  B12 (lag168-blend/sabit-saatlik-bias walkforward'da KAYBETTİ — ledger-dedup'ın da
+  kalibrasyon örneği: aynı fikir 3. kez önerilmemeli), B6 (loss/metrik uyumsuzluğu),
+  B8 (feature asimetrisi).
+
+### P5 — Ledger + program.md (prompt mimarisi)
+**Yürütme modeli (L9/L10): kampanyayı Claude Code oturumu işletir.** Prompt mimarisi
+üç katman + bir bellek:
+1. `campaign/program.md` — ANAYASA (statik, insan yazar/günceller; Karpathy program.md
+   deseninin STLF uyarlaması). İçerir: hedef metrik tanımı; dokunulabilir/dokunulamaz
+   dosya listeleri (L0 read-only seti açıkça); 7 hipotez kategorisi (feature ±,
+   meta-model, loss/objective, target transform, sample weighting, data quality,
+   REMOVAL — her round ≥1 removal zorunlu); round protokolünün adım adım tarifi
+   (aşağıda); atomiklik (L2) + basitlik (L7) kuralları; search policy (%70 exploit /
+   %20 explore / %10 re-draft); durdurma sinyalleri; "metrikleri asla kendin hesaplama,
+   script çıktısından oku" ve "web-araştırma tetikleyicileri" (DIAGNOSIS'te
+   'araştırma-gerekir' etiketi görürsen önce WebSearch ile literatür kontrolü) kuralları;
+   L14 (yeni paket yok), L15 (model ailesi sabit), L16 (domain-akıl yürütme zorunlu) —
+   "her yol mübah değil" sınırları AÇIKÇA yazılır.
+
+   **Kategori örnekleri** (agent'a somut referans için program.md'ye gömülür — bunlar
+   gerçek, bu projeden, audit'te zaten bulunmuş örnekler):
+
+   | Kategori | Bu projeden somut örnek |
+   |---|---|
+   | Feature ± | ADM'ye nem/dew-point eklemek (GDZ'de var, B8) |
+   | Meta-model | Segment-bazlı ensemble ağırlığı (`get_segment_weights` scaffolding, hiç bağlanmadı) |
+   | Loss/objective | XGB/LGBM L2 ile eğitilip MAPE ile ölçülüyor (B6) — asimetrik/quantile loss denemesi |
+   | Target transform | Segment-özel (ör. PV bloğu) normalizasyon |
+   | Sample weighting | Zayıf gün-sırası segmentini (Pazartesi sabahı) upweight |
+   | Data quality | Milli_Bayram/Secim_Gunu alias'ı tipi encoding bugları (B13/B14, 2026-07-14 audit'te bulundu) |
+   | Removal (zorunlu) | Katkısı düşük bir feature'ı (F1.B SHAP'ında |SHAP|≈0 çıkan) silmek |
+
+   Bu tablo, "sistem sadece HPO mu deniyor" sorusunun cevabıdır — HPO ayrı bir round
+   tipi (retrain-pahalı, rung'lu) değil, yukarıdaki 7 kategorinin İÇİNDE parametre
+   arama biçiminde yer alır; kategori tekeli değildir.
+2. `models_registry/<tenant>/<model>/vX/MODEL_CARD.md` — STATİK bağlam (o modelin kimliği,
+   bilinen zayıflıkları).
+3. `campaign/state/DIAGNOSIS_<tenant>_<model>.md` — DİNAMİK bağlam (`diagnose.py` üretir;
+   İKİ bölümlü: (a) makine-üretimi sayısal bulgular — agent değiştiremez,
+   (b) agent'ın yorum katmanı — açıkça "YORUM" etiketli, sayısal iddia içeremez).
+4. Bellek: `python campaign/ledger.py digest --target <t> <m>` → son N deneyin
+   kabul/red özetleri + failed-branch listesi + tekrar-öneri engelleme listesi.
+   Her round prompt'una otomatik girer.
+- `campaign/ledger.duckdb`: hypothesis_text, category, canonical_signature
+  (kategori+hedef+dokunulan dosya/param imzası), parent_node_id, target, diff_ref,
+  rung_results[], dm_p, bh_verdict, decision, agent_reasoning, ts.
+  **Semantic dedup embedding'siz** (L9 — API yok): canonical_signature eşleşmesi +
+  `rapidfuzz` benzerlik skoru (kurulu) + digest'teki geçmişi agent'ın kendisinin
+  kontrol etme yükümlülüğü.
+
+### P6.0 — Kampanya sıralaması, eşzamanlılık ve araç-bağımsızlık — TAMAM (2026-07-16)
+8 kombinasyon HİÇBİR ZAMAN paralel LLM-agent olarak koşmaz (L11). Öncelik kuyruğu:
+1. GDZ-XGB, GDZ-LGBM (hiç HPO görmedi — en yüksek beklenen kazanç)
+2. GDZ-CAT
+3. ADM-CAT (yarı-çözülmüş, ağırlık .05 — B5/F5.3 şüphesi)
+4. ADM-XGB, ADM-LGBM (HPO'lu ama izlenemez SageMaker kalıntısı, B5)
+5. GDZ-Chronos, ADM-Chronos (LoRA vs zero-shot — en pahalı, en sona)
+
+Bir kampanya "aktif" iken sıradaki başlatılamaz — bunu POLİTİKA değil KOD garanti eder:
+`campaign/preflight.py` her round'un 0. adımında `campaign/.active_campaign` kilit
+dosyasını kontrol eder (içinde: aktif kampanya adı, PID, başlama zamanı). Kilit
+varsa ve sahibi hâlâ çalışıyorsa preflight REDDEDER (round başlamaz); kampanya
+promote/terminasyon ile bitince kilit script tarafından silinir. İçgörü köprüsü:
+bir kampanya kabul (promote) ürettiğinde `campaign/cross_tenant_notes.md`'ye 1 satır
+düşer — sıradaki aynı-model-farklı-tenant kampanyası bunu ledger-digest'iyle okur.
+
+### P6 — Round protokolü + araç seti (kampanya koşucusu)
+Koşucu bir "orkestratör process" DEĞİL — protokolü hangi coding agent açıksa o izler
+(L13 — Claude Code, OpenCode, Cursor, elle; hepsi aynı adımları, aynı script'leri
+çağırır), araçları sırayla çağırır (hepsi senkron, L4):
+```
+ROUND AKIŞI (program.md'de birebir yazılı):
+ 0. python campaign/preflight.py            # L0 hash kontrolü + .active_campaign kilidi (L11) + env + git temiz mi
+ 1. python campaign/diagnose.py --target …  # DIAGNOSIS.md tazele
+ 2. python campaign/ledger.py digest …      # bellek özeti
+ 3. AGENT: 9 atomik hipotez yaz →
+      campaign/hypotheses/<round>/<id>/hypothesis.md (+ kategori, beklenen etki,
+      hangi DIAGNOSIS bulgusuna dayandığı) + patch.diff
+ 4. Her aday için sırayla:
+      python campaign/apply_and_check.py <id>   # sandbox'a uygula + py_compile (L3)
+      python campaign/evaluate.py <id> --rung 0 # (retrain-pahalıysa; replay-ucuzsa
+                                                #  --replay: rung'suz full-dev)
+ 5. python campaign/evaluate.py --rung 1|2 …    # hayatta kalanlar (η=3: 9→3→1)
+ 6. python campaign/promote.py <id>             # HAKEM: DM+BH-FDR+Ladder-gate+L7
+                                                # içeride kontrol; geçmezse REDDEDER.
+                                                # Geçerse: merge + registry vX+1 +
+                                                # ledger kaydı + git commit
+ 7. Kabul edilmeyenler: git reset (L10) + ledger'a red kaydı (gerekçeli)
+ 8. Round özeti → LAB_PLAN.md §H'ye 1 satır
+```
+- evaluate.py çıktı disiplini: dev sonuçları TAM açık; gate sonuçları SADECE
+  Ladder-filtreli ("önceki en-iyiyi τ'dan fazla geçti/geçmedi"); locked'a evaluate.py
+  HİÇ DOKUNMAZ — `judge.py` ayrı süreçtir ve yalnızca GEÇTİ/KALDI basar (L1).
+- Retrain-pahalı fold koşusu YALNIZCA hedef modeli eğitir (L5; Chronos+diğerleri koşmaz).
+- **Döngü sürücüsü — opsiyonel, ZORUNLU değil (L13)**: `/loop` (self-paced) bir seçenektir,
+  ama kullanıcı istediği araçla, istediği zaman "1 round koş" diyerek de ilerleyebilir —
+  hatta farklı round'lar farklı agent/araçlarla işlenebilir (durum diskte, L10). İlk iş
+  kuru-koşu: dummy hipotezlerle uçtan uca iz doğrulama (ledger'da 9 kayıt + rung
+  geçişleri + 1 karar izi) + preflight.py'nin kilit mekanizmasının çalıştığının kanıtı
+  (bkz. §H 2026-07-16 — bu son kısım P6 gövdesinden BAĞIMSIZ olarak zaten doğrulandı).
+
+### P7 — Terfi + rolling holdout
+Kazanan set → insan onayı → canlı repoya manuel port → 14g shadow → canlı (K0 aynen).
+Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi eder,
+yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
+
+## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P4 açık-uçlu sorgu eklendi)** · Kullanıcı önceki düzeltmeyi ("day_of_week +
+  is_day_after_weekend") YETERSİZ buldu — "bunun dışında da olabilecek TÜM kombinasyonlar,
+  sıcaklığa göre nasıl değişmiş vs, kendisi bakabilsin" dedi. P4 ikiye ayrıldı: (A) SABİT
+  pil artık day_of_week + geçiş-bayrakları YANINDA sürekli-değişken kontrolü de içeriyor
+  (residual × sıcaklık/GHI/nem bucket'lanmış MAPE — "pik-sıcaklık kaçtı mı" sorusunun tek
+  bir sabit tanıma bağlı olmayan genel hali); (B) YENİ: `--groupby`/`--correlate` ile AÇIK
+  UÇLU sorgu modu — agent feature matrisindeki HERHANGİ bir kolonla kendi hipotezini
+  doğrudan test edebilir, önceden tanımlı segment listesiyle sınırlı değil. Sabit pil
+  başlangıç noktası, tavan değil. Bu, laptop 2'ye geçiş öncesi son netleştirme —
+  LAB_PLAN.md artık P0 dışında tasarım olarak TAMAMLANMIŞ sayılıyor.
+- **2026-07-16 (kapsam netleştirmesi — "her yol mübah mı", domain-akıl yürütme)** ·
+  Kullanıcı iki soru sordu: (1) "sistem sadece HPO mu deniyor, yoksa Pazar/Pazartesi
+  geçişi, pik kaçırma gibi feature'ları da mı bulacak?", (2) "capability nedir, her yol
+  mübah mı?". Cevaben üç yeni kural eklendi: **L14** (yeni paket kurulumu yasak —
+  Karpathy'nin kısıtı), **L15** (model ailesi kampanya boyunca sabit — 5. model adayı
+  ayrı, önceden kilitli bir kapı), **L16** (teşhis mekanik segment-taramasıyla
+  sınırlı kalamaz — agent'a "pik-sıcaklık kaçtı mı, sistematik mi rastgele mi, 4 model
+  aynı yöne mi sapıyor, modelin göremediği bir şey mi var" tarzı domain-akıl yürütme
+  ZORUNLU kılınır, program.md bunu açıkça sorar). P4'e somut bir BOŞLUK bulundu ve
+  düzeltmesi yazıldı: mevcut `DAY_TYPE_GROUPS` (scorecard.py) tüm hafta içi günlerini
+  TEK grupta topluyor — Pazartesi'ye özel bir sorun bu gruplamada görünmez olurdu;
+  `diagnose.py` kendi ek ekseni olarak day_of_week + is_day_after_weekend/holiday
+  bayraklarını ekleyecek (scorecard'ın gruplamasını doğrudan reuse ETMEYECEK). P5'e
+  7 hipotez kategorisinin HER BİRİ için bu projeden somut, gerçek örnek tablosu eklendi
+  (B6/B8/B13/B14 audit bulgularına bağlı) — "HPO sadece bir kategori içindeki arama
+  biçimi, kategori tekeli değil" netleştirildi. Kullanıcı bu oturumu burada kapatıp
+  yeni bir sohbette devam edecek — LAB_PLAN.md bu haliyle sıfır bağlamla devralınabilir
+  durumda (P0 hâlâ laptop 2'de ÇALIŞTIRILMADI, sıradaki iş budur).
+- **2026-07-16 (P6.0 tamamlandı — sıralama/eşzamanlılık + preflight.py)** · Kullanıcının
+  "8 model için ayrı subagent mi hepsi beraber mi, cost-efficiency" sorusu ayrı bir plan
+  turunda (AskUserQuestion) netleştirildi: **SIRALI kampanya** (L11) — 8 kombinasyon
+  hiçbir zaman paralel LLM-agent olarak koşmaz (gerekçe: DuckDB tek-yazıcı + GBDT/Chronos
+  compute çakışması + bugün 2 paralel Explore subagent'ının bile session-limit'e
+  takılması); round-içi fold-evaluation'lar SINIRLI OS-process paralelliği kullanabilir
+  (L12, LLM değil saf compute). Kullanıcı ayrıca kampanyanın Claude Code'a kilitlenmemesini
+  istedi ("opencode üzerinden de yapabilirim, herhangi bir agent'tan devam ettirebileceğim
+  şekilde olsun") → **L13**: program.md ve round protokolü araç-bağımsız yazılır, `/loop`
+  sadece opsiyonel bir sürücüdür. Öncelik kuyruğu netleşti (GDZ-XGB/LGBM ilk).
+  `campaign/preflight.py` yazıldı ve GERÇEKTEN test edildi (7 senaryo, hepsi geçti):
+  ilk kilit alma, farklı-kampanya-red (heartbeat taze), aynı-kampanya-heartbeat-tazeleme,
+  release, release-sonrası-yeniden-alma, 12 saat aşıldığında terk edilmiş kilidi devralma,
+  L0-korumalı dosya (preflight.py'nin kendisi) değiştirilince round'un geçersiz sayılması.
+  **ÖNEMLİ TASARIM DÜZELTMESİ testte bulundu**: ilk taslak kilidi PID-canlılığıyla
+  koruyordu — ama preflight.py her çağrıda taze bir alt-process'te çalışıp hemen çıktığı
+  için PID kontrolü HER ZAMAN "sahip artık çalışmıyor" diyordu (kilit fiilen işe
+  yaramıyordu). Heartbeat/TTL'e (12 saat eşik) çevrildi — hem bu sorunu çözdü hem de
+  L13 (araç-bağımsızlık) ile daha tutarlı (PID/process-ağacı davranışı araçtan araca
+  değişebilir, zaman damgası değişmez). `bootstrap_lab.py` artık `campaign_templates/`
+  altındaki şablonları (preflight.py) lab kurulumunda `campaign/`'e kopyalıyor.
+- **2026-07-15 (v2 — yürütme modeli netleşti)** · Kullanıcı sorusu üzerine ("teşhisi kim
+  koyacak, API call mi gidecek?") L9/L10 kuralları eklendi ve P5/P6 yeniden yazıldı:
+  kampanyanın beyni Claude Code oturumudur (LLM API çağrısı YOK), Python script'leri
+  deterministik araç+hakemdir (promote.py istatistiksel kapıları içeride kontrol eder,
+  agent kendini "iyileşti" ilan edemez). Referans doğrulandı: Karpathy autoresearch
+  (github.com/karpathy/autoresearch) aynen bu desen — agent + program.md + TSV ledger +
+  git keep/discard; bizim eklerimiz istatistiksel kapılar (DM/BH/Ladder/Judge), rung
+  bütçeleri, hipotez tipolojisi, iki-katmanlı DIAGNOSIS (makine-sayı / agent-yorum
+  ayrımı). Embedding'li dedup L9 ile çelişiyordu → canonical_signature + rapidfuzz'a
+  çevrildi. Döngü sürücüsü: /loop veya elle round oturumları; her round taze oturumla
+  devralınabilir (durum diskte).
+- **2026-07-15 (v1)** · Plan kullanıcı tarafından onaylandı (laptop 1 oturumu). Kullanıcının
+  4 revizyonu kurallara işlendi: Chronos compute politikası (L5), SHAP background
+  örneklemesi (L6), py_compile fast-fail (L3), Hakem/Judge izolasyonu (L1),
+  DuckDB senkron koşucu (L4). Kararlar: lab OneDrive DIŞI (C:\dev\stlf-lab, laptop 2,
+  32GB+CUDA); v0.1 snapshot = kod+config+params+MODEL_CARD (artefakt yok); ilk hedef
+  tek-model kampanyaları; ilk kampanya adayı GDZ-XGB/LGBM (hiç HPO görmedi).
+  bootstrap_lab.py yazıldı (OneDrive: çağatay/stlf-lab-bootstrap/). Eski plandan devir:
+  F1.B/F2/F3/F4/F5 hattı bu sisteme katlandı; F7.x gözlemlenebilirlik düğümleri ve
+  canlı governance (K0/K1) MODEL_AUDIT dokümanında yaşamaya devam ediyor.

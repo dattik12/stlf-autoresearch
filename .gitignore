@@ -1,0 +1,20 @@
+# STLF-LAB
+_logs/
+delivery/
+__pycache__/
+*.pyc
+catboost_info/
+.claude/
+# agir veri (git'e girmez; bootstrap yeniden uretir)
+adm live/data/
+gdz talep/Input/
+gdz talep/Output/
+gdz talep/live/data/
+adm live/output/
+gdz talep/live/output/
+adm live/models/*
+!adm live/models/*.json
+!adm live/models/*.joblib
+gdz talep/live/models/
+campaign/folds/
+*.log
