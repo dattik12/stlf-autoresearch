@@ -53,13 +53,23 @@ MANIFEST_PATH = CAMPAIGN_DIR / ".eval_lock_manifest.json"
 STALE_HOURS = 12
 
 # L0 — bu dosyalar hipotez round'ları arasında ASLA değişmemeli (agent yazma-yasaklı).
-# Yollar campaign/ köküne göreli; henüz yazılmamış olanlar (P3 tamamlanınca doğar)
-# manifest'e sessizce dahil edilmez.
+# Yollar campaign/ köküne göreli.
+#
+# DÜZELTME (2026-07-16, P5 öncesi): ilk sürüm burada `splits/split_manifest.json`
+# arıyordu — P3 dosyaları `state/split_{adm,gdz}.json` adıyla yazdığı için bu yol hiç
+# var olmadı ve manifest sessizce yalnızca 3 .py dosyasını koruyordu. Yani split ve
+# donmuş τ değerleri fiilen KORUMASIZDI (LAB_PLAN §B-L0 bunları açıkça yazma-yasaklı
+# ilan etmesine rağmen). Yollar gerçek P3 çıktılarıyla hizalandı ve eksik yol artık
+# sessizce atlanmıyor (bkz. _build_manifest) — aynı kayma bir daha sessiz kalmasın.
 L0_PROTECTED = [
     "eval_protocol.py",
     "judge.py",
     "preflight.py",
-    "splits/split_manifest.json",
+    "state/split_adm.json",
+    "state/split_gdz.json",
+    "state/tau_adm.json",
+    "state/tau_gdz.json",
+    "state/eval_lock.json",
 ]
 
 _TS_FMT = "%Y-%m-%dT%H:%M:%S"
@@ -77,17 +87,23 @@ def _hash_file(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def _build_manifest() -> dict:
-    out = {}
+def _build_manifest() -> tuple[dict, list[str]]:
+    """Korunan dosyaların hash'lerini ve BULUNAMAYAN yolların listesini döndürür."""
+    out, missing = {}, []
     for rel in L0_PROTECTED:
         p = CAMPAIGN_DIR / rel
         if p.exists():
             out[rel] = _hash_file(p)
-    return out
+        else:
+            missing.append(rel)
+    return out, missing
 
 
 def check_eval_lock() -> None:
-    current = _build_manifest()
+    current, missing = _build_manifest()
+    if missing:
+        print(f"[preflight] UYARI — L0 listesindeki şu yollar bulunamadı, KORUNMUYORLAR: {missing}")
+        print("            Yol adı kaymış ya da dosya silinmiş olabilir; L0_PROTECTED'ı doğrula.")
     if not MANIFEST_PATH.exists():
         MANIFEST_PATH.write_text(json.dumps(current, indent=2), encoding="utf-8")
         print(f"[preflight] L0 manifest ilk kez oluşturuldu ({len(current)} dosya).")
