@@ -109,7 +109,7 @@
 | P2 | Loglama yükseltmesi + eksik-log audit | TAMAM | training_meta.json + Chronos quantiles, 2026-07-16 — bkz. §H |
 | P3 | Eval protokolü (split/DM/Ladder/Judge) | TAMAM | kod+smoke-test 2026-07-16 — bkz. §H; split PRELIMINARY (küçük N), P3.folds sonrası yeniden üretilecek |
 | P3.folds | Fold envanteri üretimi (gece koşuları) | BEKLİYOR | ~365/tenant hedef; şu an ADM 37, GDZ 90 REGEN cache'te |
-| P4 | Diagnostic motoru → DIAGNOSIS.md | BEKLİYOR | priority skoru + SHAP (L6) |
+| P4 | Diagnostic motoru → DIAGNOSIS.md | TAMAM | 2026-07-16 — bkz. §H; kalibrasyon testi GEÇTİ (B10 ADM+GDZ); GDZ SHAP eksik (P4.1 adayı) |
 | P5 | Ledger + program.md | BEKLİYOR | 7 hipotez kategorisi, removal zorunlu |
 | P6.0 | Sıralama/eşzamanlılık politikası + `preflight.py` lock | TAMAM | `campaign/.active_campaign` kilidi — bkz. §H 2026-07-16 |
 | P6 | Kampanya koşucusu + kuru-koşu | BEKLİYOR | successive halving η=3; L3/L4/L5 |
@@ -304,6 +304,48 @@ Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi ede
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P4 tamamlandı — diagnostic motoru, kalibrasyon testi GEÇTİ)** ·
+  `campaign/diagnose.py` yazıldı: (A) sabit pil — `eval_protocol.py`'nin REGEN+
+  actuals join altyapısını reuse edip TÜM origin'leri saatlik tek tabloya dökuyor
+  (ADM 1776 saat, GDZ benzer), `HOUR_BLOCKS`/`DAY_TYPE_GROUPS`'u `monitoring/
+  scorecard.py`'den (ADM+GDZ ortak) BİREBİR kopyalıyor (canlı koda bağımlı
+  olmadan çalışabilsin diye elle senkron — kayma olursa kalibrasyon testi
+  yakalar), + day_of_week + is_day_after_holiday (`holiday_calendar.
+  build_event_window_map`'in "post_1" etiketleri — B10'un "12 Temmuz" geçiş-günü
+  bulgusunun genellenmiş hali). Segment ekseni: hour_block, day_type_group,
+  day_of_week, is_day_after_holiday, hour_block×day_type_group — her biri için
+  priority=hacim×(segment_MAPE−global_MAPE), sistematik-mi (tek-örneklem
+  t-testi), 4-model ortak-yön (L16 "hepsi aynı yöne mi sapıyor" sorusu doğrudan
+  karşılanıyor). Sürekli-değişken kontrolü (residual×sıcaklık/GHI, bucket MAPE+
+  Pearson) ADM'de çalışıyor; GDZ REGEN'de hava kolonu yok, açıkça "mevcut değil"
+  raporlanıyor (uydurulmadı). Residual ACF (lag 1/24) eklendi. **Segment-
+  conditional SHAP**: `cv365_shap.py`'nin düzeltilmiş `_shap_for_hybrid`'i
+  (dow-mask bug fix, 2026-07-14) taşındı + L6 (interventional mod + 100-200
+  satır background) EKLENDİ — `shap.kmeans()`'in döndürdüğü legacy `DenseData`
+  masker'ı güncel `TreeExplainer` API'siyle uyumsuz çıktı (`InvalidMaskerError`,
+  smoke testte bulundu) → düz rastgele DataFrame örneği kullanıldı (L6'nın
+  "K-Means/RASTGELE" seçeneğiyle aynen uyumlu). ADM/XGB smoke-testinde SHAP
+  uçtan uca çalıştı (n=400 örnek, en yüksek |SHAP|: Last_Workday_Lag,
+  Mean_Last_3_Days_Same_Hour, lag_24_chain_clean — beklenen lag-ağırlıklı
+  desen). GDZ SHAP bu sürümde YOK — `train_and_predict_gbdt` (GDZ) eğitilmiş
+  model nesnelerini dışarı döndürmüyor, ayrı bir P4.1 adayı olarak not edildi
+  (uydurma sonuç yerine açık "atlandı" mesajı). (B) Açık uçlu sorgu
+  (`--groupby`/`--correlate`) smoke-testte doğrulandı — `--groupby
+  day_of_week,hour_block` en yüksek priority'yi Pazartesi+PV bloğunda buldu
+  (n=70, kullanıcının önceki oturumda vurguladığı "Pazartesi geçişi" bulgusuyla
+  tutarlı). **Kalibrasyon testi** (`--calibration-test`): İLK ÇALIŞTIRMADA
+  B10-ADM FAIL verdi — ham `ENSEMBLE_pred` (postprocess ÖNCESİ) kontrol
+  ediliyordu, PV blogunda bias=-16.51 (ters yön) çıktı; kök neden: ADM'nin
+  postprocess'i (B2 bulgusu, +10/+15 MWh donmuş PV-bias düzeltmesi) TAM DA bu
+  sapmayı telafi etmek için var. `FINAL_pred`'e (gerçek teslim edilen değer,
+  B10'un orijinal teşhisinin dayandığı temsil) geçilince PV bias=+6.86 (doğru
+  yön) çıktı → **GEÇTİ**. GDZ-B10 (gece/akşam under-forecast) ilk denemede
+  zaten GEÇTİ. Bu, motorun kendi doğrulamasının gerçek bir hata yakaladığı
+  somut bir örnek (LAB_PLAN §P4-B'nin amacı). B6/B12/B8 motorun kapsamı dışı
+  olarak N/A işaretlendi (gerekçe kalibrasyon çıktısında). `py_compile` fast-fail
+  önceden yapıldı. DIAGNOSIS_{ADM,GDZ}_{FINAL,XGB}.md dosyaları smoke-test
+  çıktısı olarak commit'e dahil edildi (gerçek P4 kanıtı, silinmedi).
 
 - **2026-07-16 (P3 tamamlandı — eval protokolü, kod+smoke-test)** ·
   `campaign/eval_protocol.py` + `campaign/judge.py` yazıldı, uçtan uca smoke-test
