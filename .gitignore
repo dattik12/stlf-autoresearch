@@ -34,3 +34,8 @@ campaign/.eval_lock_manifest.json
 # denemelerin GERÇEK diff metni kaybolur (yalnızca ledger'ın özet metni kalır).
 campaign/_baseline_cache.json
 campaign/_round_gate_pvalues.json
+# dashboard.py'nin URETTIGI anlik goruntu (veri gomulu HTML) - kaynak DEGIL,
+# her calistirmada yeniden uretilir. Kaynak dashboard.py + dashboard_template.html
+# git'e girer, bu ciktisi girmez.
+campaign/dashboard.html
+campaign/p3folds_logs/
