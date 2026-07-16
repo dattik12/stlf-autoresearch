@@ -18,3 +18,12 @@ adm live/models/*
 gdz talep/live/models/
 campaign/folds/
 *.log
+# Kampanya belleği — KASITLI OLARAK git'e girmez. Gerekçe: §P6 round akışı adım 7,
+# kabul edilmeyen hipotezi `git reset` ile geri alır (L10 keep/discard). Ledger
+# takip edilseydi bu reset RED KAYDINI da geri alır, yani tam da saklamak istediğimiz
+# hafızayı (bu fikir denendi ve kaybetti) silerdi. Ledger git'in DIŞINDA kalarak
+# reset'ten sağ çıkar; kalıcılığı dosya sisteminin kendisidir (L10: durum diskte yaşar).
+campaign/ledger.duckdb
+campaign/ledger.duckdb.wal
+campaign/.active_campaign
+campaign/.eval_lock_manifest.json

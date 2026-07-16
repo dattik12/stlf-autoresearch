@@ -110,8 +110,9 @@
 | P3 | Eval protokolü (split/DM/Ladder/Judge) | TAMAM | kod+smoke-test 2026-07-16 — bkz. §H; split PRELIMINARY (küçük N), P3.folds sonrası yeniden üretilecek |
 | P3.folds | Fold envanteri üretimi (gece koşuları) | BEKLİYOR | ~365/tenant hedef; şu an ADM 37, GDZ 90 REGEN cache'te |
 | P4 | Diagnostic motoru → DIAGNOSIS.md | TAMAM | 2026-07-16 — bkz. §H; kalibrasyon testi GEÇTİ (B10 ADM+GDZ); GDZ SHAP eksik (P4.1 adayı) |
-| P5 | Ledger + program.md | BEKLİYOR | 7 hipotez kategorisi, removal zorunlu |
+| P5 | Ledger + program.md | TAMAM | 2026-07-16 — bkz. §H; dedup selftest GEÇTİ (6/6); rapidfuzz YOK → stdlib token-örtüşmesi |
 | P6.0 | Sıralama/eşzamanlılık politikası + `preflight.py` lock | TAMAM | `campaign/.active_campaign` kilidi — bkz. §H 2026-07-16 |
+| P6.0.1 | L0 hash kapsamı düzeltmesi | TAMAM | 2026-07-16 — split/tau/program.md fiilen korumasızdı; 9 dosya korunuyor, bkz. §H |
 | P6 | Kampanya koşucusu + kuru-koşu | BEKLİYOR | successive halving η=3; L3/L4/L5 |
 | P6.c1 | İlk gerçek kampanya: GDZ-XGB veya GDZ-LGBM | BEKLİYOR | hiç HPO görmedi — en yüksek kazanç |
 | P7 | Terfi yolu + rolling holdout düzeni | BEKLİYOR | K0 canlı governance'a bağlanır |
@@ -244,8 +245,15 @@ hipotezini doğrudan test et, DIAGNOSIS.md'nin dışına çıkmaktan çekinme."
   (kategori+hedef+dokunulan dosya/param imzası), parent_node_id, target, diff_ref,
   rung_results[], dm_p, bh_verdict, decision, agent_reasoning, ts.
   **Semantic dedup embedding'siz** (L9 — API yok): canonical_signature eşleşmesi +
-  `rapidfuzz` benzerlik skoru (kurulu) + digest'teki geçmişi agent'ın kendisinin
-  kontrol etme yükümlülüğü.
+  metinsel benzerlik skoru + digest'teki geçmişi agent'ın kendisinin kontrol etme
+  yükümlülüğü.
+  **DÜZELTME (2026-07-16, uygulama sırasında):** bu satır `rapidfuzz` diyor ve
+  "(kurulu)" notu düşüyordu — rapidfuzz ortamda KURULU DEĞİL (thefuzz/fuzzywuzzy/
+  Levenshtein/jellyfish de yok; duckdb 1.5.0 var). L14 yeni kurulumu yasakladığı
+  için kullanıcı onayıyla stdlib'e geçildi: içerik-kelimeleri üzerinden ÖRTÜŞME
+  KATSAYISI (`ledger.py::text_similarity`), eşik `ledger.py selftest` ile ampirik
+  sabitlendi. Ledger git'in DIŞINDADIR (.gitignore) — §P6 adım 7'deki `git reset`
+  red kaydını silmesin diye (bkz. §H).
 
 ### P6.0 — Kampanya sıralaması, eşzamanlılık ve araç-bağımsızlık — TAMAM (2026-07-16)
 8 kombinasyon HİÇBİR ZAMAN paralel LLM-agent olarak koşmaz (L11). Öncelik kuyruğu:
@@ -304,6 +312,60 @@ Her ay: yeni canlı verisi yeni locked holdout olur, eski locked dev'e terfi ede
 yeni kampanya turu açılır. Campaign-arası drift raporu ledger'dan.
 
 ## §H — KARAR GÜNLÜĞÜ (append-only; en yeni üstte)
+
+- **2026-07-16 (P5 tamamlandı — ledger + program.md; P6.0.1 L0 düzeltmesi)** ·
+  P5 öncesi iki BLOKER bulundu ve kullanıcıya sorulup karara bağlandı.
+  **(1) rapidfuzz yok**: §P5 dedup'ı `rapidfuzz (kurulu)` diye tarif ediyordu ama
+  ortamda YOK (thefuzz/fuzzywuzzy/Levenshtein/jellyfish de yok; duckdb 1.5.0 var),
+  L14 kurulumu yasaklıyor → kullanıcı onayıyla stdlib'e geçildi. **İlk deneme
+  `difflib.SequenceMatcher` KARAKTER benzerliğiydi ve ÖLÇÜMDE ÇÖKTÜ**: yeniden
+  ifade edilmiş AYNI fikir 0.44, aynı kalıpla yazılmış FARKLI feature 0.65 —
+  sıralama TERSTİ, yani hiçbir eşik bu ikisini ayıramazdı (dedup katmanı fiilen
+  ölü olurdu; T4 smoke'unda yakalandı: tekrar yalnızca imza katmanıyla
+  yakalanıyor, metin katmanı hiç ateşlemiyordu). Ayırt edici olanın cümle kalıbı
+  değil DOMAIN TERİMİ olduğu görülüp içerik-kelimeleri (stopword'süz) üzerinden
+  ÖRTÜŞME KATSAYISINA geçildi (Jaccard DEĞİL: kısa/özet ifade uzun halin alt
+  kümesidir, Jaccard onu 0.25'e düşürüp kaçırıyordu; örtüşme 1.0 veriyor).
+  `ledger.py selftest` kalıcı kalibrasyon testi olarak eklendi (P4'ün
+  `--calibration-test`'iyle aynı felsefe): 6/6 GEÇTİ, ayrım net (YAKALA=1.00 vs
+  AYIR≤0.667, eşik 0.80). Bilinen sınırlama dürüstçe not edildi: token ölçütü
+  "dew-point" vs "dewpoint" yazım varyantını aynı saymaz — o kaçak imza katmanına
+  ve agent'ın digest okuma yükümlülüğüne kalır.
+  **(2) L0 hash koruması fiilen boştu (P6.0.1)**: `preflight.py`'nin
+  `L0_PROTECTED` listesi `splits/split_manifest.json` yolunu arıyordu, ama P3
+  dosyaları `state/split_{adm,gdz}.json` adıyla yazmıştı; `_build_manifest()`
+  var-olmayan yolları SESSİZCE atladığı için manifest yalnızca 3 .py dosyasını
+  koruyordu. Yani §B-L0'nun açıkça yazma-yasaklı ilan ettiği split dilimleri ve
+  DONMUŞ τ eşikleri korumasızdı — bir agent `tau_gdz.json`'u düşürse preflight
+  "L0 manifest OK" basardı. (P6.0 kilit testleri geçmişti çünkü kilit ayrı
+  mekanizma; yol kayması kimsenin testine düşmemişti.) Yollar gerçek P3
+  çıktılarıyla hizalandı, eksik yol artık UYARI basıyor. 6 senaryo test edildi
+  (manifest 8 dosya; split_gdz kurcalama → exit 1; tau_gdz kurcalama → exit 1;
+  temiz geçiş → exit 0; kayıp dosya → UYARI; py_compile). Ayrı commit (6b24523).
+  **P5 gövdesi**: `campaign/ledger.py` (DuckDB; hypotheses/rung_results/decisions
+  tabloları; add/rung/decide/digest/dedup-check/selftest; L4 gereği her çağrı
+  bağlantıyı açıp KAPATIR). Digest smoke'unda GERÇEK bir kusur görüldü ve
+  düzeltildi: imza engelleme listesi `setdefault` ile imza başına İLK kaydı
+  gösteriyordu, round-DESC sıralamada daha yeni bir "pending" deneme aynı imzanın
+  REDDEDİLMİŞ denemesini gizliyordu — yani agent'ın görmesi en kritik bilgi
+  ("bu zaten denendi ve reddedildi") tam da kaybolan bilgiydi; artık imza başına
+  TÜM denemeler + `<-- REDDEDİLMİŞ` bayrağı basılıyor. `campaign/program.md`
+  yazıldı (anayasa, L13 araç-bağımsız): hedef metrik, L0/L1 dosya izinleri,
+  7 kategori + gerçek proje örnekleri, "HPO kategori DEĞİL, kategori İÇİNDE arama
+  biçimi", her round ≥1 removal, 8 adımlı round akışı (birebir komutlarla —
+  mevcut script arayüzleriyle karşılaştırılıp doğrulandı; apply_and_check/
+  evaluate/promote P6'da doğacak, program.md bunu açıkça işaretliyor), search
+  policy %70/%20/%10 + parent_node_id ağaç disiplini, L16 domain-akıl yürütme
+  (4 zorunlu soru + `--groupby`/`--correlate` "sabit pil TAVAN değil"),
+  DIAGNOSIS iki-katman kuralı (YORUM sayısal iddia içeremez), web-araştırma
+  tetikleyicisi, L14/L15/L11 sınırları, 6 durdurma sinyali. program.md kendini
+  L0 ilan ettiği için `preflight.py`'nin L0 listesine EKLENDİ (aksi halde P6.0.1'de
+  düzeltilen hatanın aynısı olurdu: kağıtta koruma, kodda yok) — kurcalama testi
+  exit 1 verdi, korunan dosya 9'a çıktı. **Ledger .gitignore'a alındı, KASITLI**:
+  §P6 adım 7 reddedilen hipotezi `git reset --hard` ile geri alıyor; ledger
+  takip edilseydi reset red kaydını da silerdi — saklamak istediğimiz hafızanın
+  ta kendisini. Sıradaki iş P6 (kampanya koşucusu + kuru-koşu) ya da P3.folds
+  (kullanıcı onayı bekliyor).
 
 - **2026-07-16 (P4 tamamlandı — diagnostic motoru, kalibrasyon testi GEÇTİ)** ·
   `campaign/diagnose.py` yazıldı: (A) sabit pil — `eval_protocol.py`'nin REGEN+

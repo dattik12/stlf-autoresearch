@@ -65,6 +65,7 @@ L0_PROTECTED = [
     "eval_protocol.py",
     "judge.py",
     "preflight.py",
+    "program.md",  # kampanya anayasası (P5) — agent kendi kurallarını değiştiremez
     "state/split_adm.json",
     "state/split_gdz.json",
     "state/tau_adm.json",
